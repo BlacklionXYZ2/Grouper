@@ -333,7 +333,7 @@ void uniffi_grouper_ffi_fn_free_grouperclient(uint64_t handle, RustCallStatus *_
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_CONSTRUCTOR_GROUPERCLIENT_NEW
 #define UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_CONSTRUCTOR_GROUPERCLIENT_NEW
-uint64_t uniffi_grouper_ffi_fn_constructor_grouperclient_new(RustBuffer hub_url, RustBuffer token, RustBuffer capabilities, RustBuffer workspace_root, int8_t allow_shell, uint64_t handler, uint64_t listener, RustCallStatus *_Nonnull out_status
+uint64_t uniffi_grouper_ffi_fn_constructor_grouperclient_new(RustBuffer hub_url, RustBuffer token, RustBuffer capabilities, RustBuffer workspace_root, int8_t allow_shell, int8_t usage_probes, RustBuffer usage_probe_providers, RustBuffer relay_token, uint64_t handler, uint64_t listener, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_METHOD_GROUPERCLIENT_START
@@ -344,6 +344,51 @@ void uniffi_grouper_ffi_fn_method_grouperclient_start(uint64_t ptr, RustCallStat
 #ifndef UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_METHOD_GROUPERCLIENT_STOP
 #define UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_METHOD_GROUPERCLIENT_STOP
 void uniffi_grouper_ffi_fn_method_grouperclient_stop(uint64_t ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_CLONE_SYNCSTORE
+#define UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_CLONE_SYNCSTORE
+uint64_t uniffi_grouper_ffi_fn_clone_syncstore(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_FREE_SYNCSTORE
+#define UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_FREE_SYNCSTORE
+void uniffi_grouper_ffi_fn_free_syncstore(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_CONSTRUCTOR_SYNCSTORE_OPEN
+#define UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_CONSTRUCTOR_SYNCSTORE_OPEN
+uint64_t uniffi_grouper_ffi_fn_constructor_syncstore_open(RustBuffer cache_path, RustBuffer hub_url, RustBuffer token, RustBuffer relay_token, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_METHOD_SYNCSTORE_CONVERSATIONS
+#define UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_METHOD_SYNCSTORE_CONVERSATIONS
+RustBuffer uniffi_grouper_ffi_fn_method_syncstore_conversations(uint64_t ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_METHOD_SYNCSTORE_LAST_UPDATE
+#define UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_METHOD_SYNCSTORE_LAST_UPDATE
+RustBuffer uniffi_grouper_ffi_fn_method_syncstore_last_update(uint64_t ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_METHOD_SYNCSTORE_MARK_READ
+#define UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_METHOD_SYNCSTORE_MARK_READ
+void uniffi_grouper_ffi_fn_method_syncstore_mark_read(uint64_t ptr, RustBuffer conversation_id, RustBuffer upto_seq, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_METHOD_SYNCSTORE_MESSAGES
+#define UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_METHOD_SYNCSTORE_MESSAGES
+RustBuffer uniffi_grouper_ffi_fn_method_syncstore_messages(uint64_t ptr, RustBuffer conversation_id, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_METHOD_SYNCSTORE_PENDING_APPROVALS
+#define UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_METHOD_SYNCSTORE_PENDING_APPROVALS
+RustBuffer uniffi_grouper_ffi_fn_method_syncstore_pending_approvals(uint64_t ptr, RustBuffer conversation_id, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_METHOD_SYNCSTORE_SYNC_ONCE
+#define UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_METHOD_SYNCSTORE_SYNC_ONCE
+RustBuffer uniffi_grouper_ffi_fn_method_syncstore_sync_once(uint64_t ptr, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_CLONE_TOOLHANDLER
@@ -668,6 +713,42 @@ uint16_t uniffi_grouper_ffi_checksum_method_grouperclient_stop(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_CHECKSUM_METHOD_SYNCSTORE_CONVERSATIONS
+#define UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_CHECKSUM_METHOD_SYNCSTORE_CONVERSATIONS
+uint16_t uniffi_grouper_ffi_checksum_method_syncstore_conversations(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_CHECKSUM_METHOD_SYNCSTORE_LAST_UPDATE
+#define UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_CHECKSUM_METHOD_SYNCSTORE_LAST_UPDATE
+uint16_t uniffi_grouper_ffi_checksum_method_syncstore_last_update(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_CHECKSUM_METHOD_SYNCSTORE_MARK_READ
+#define UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_CHECKSUM_METHOD_SYNCSTORE_MARK_READ
+uint16_t uniffi_grouper_ffi_checksum_method_syncstore_mark_read(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_CHECKSUM_METHOD_SYNCSTORE_MESSAGES
+#define UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_CHECKSUM_METHOD_SYNCSTORE_MESSAGES
+uint16_t uniffi_grouper_ffi_checksum_method_syncstore_messages(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_CHECKSUM_METHOD_SYNCSTORE_PENDING_APPROVALS
+#define UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_CHECKSUM_METHOD_SYNCSTORE_PENDING_APPROVALS
+uint16_t uniffi_grouper_ffi_checksum_method_syncstore_pending_approvals(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_CHECKSUM_METHOD_SYNCSTORE_SYNC_ONCE
+#define UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_CHECKSUM_METHOD_SYNCSTORE_SYNC_ONCE
+uint16_t uniffi_grouper_ffi_checksum_method_syncstore_sync_once(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_CHECKSUM_METHOD_TOOLHANDLER_CALL_TOOL
 #define UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_CHECKSUM_METHOD_TOOLHANDLER_CALL_TOOL
 uint16_t uniffi_grouper_ffi_checksum_method_toolhandler_call_tool(void
@@ -677,6 +758,12 @@ uint16_t uniffi_grouper_ffi_checksum_method_toolhandler_call_tool(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_CHECKSUM_CONSTRUCTOR_GROUPERCLIENT_NEW
 #define UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_CHECKSUM_CONSTRUCTOR_GROUPERCLIENT_NEW
 uint16_t uniffi_grouper_ffi_checksum_constructor_grouperclient_new(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_CHECKSUM_CONSTRUCTOR_SYNCSTORE_OPEN
+#define UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_CHECKSUM_CONSTRUCTOR_SYNCSTORE_OPEN
+uint16_t uniffi_grouper_ffi_checksum_constructor_syncstore_open(void
     
 );
 #endif
