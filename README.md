@@ -7,7 +7,7 @@ A multi-device AI agent orchestrator and persistent workspace hub written in Rus
 Pre-built platform binaries and the iOS Xcode source bundle are available on the [Releases](https://github.com/BlacklionXYZ2/Grouper/releases) page:
 
 - **Windows:** `Grouper-windows-x64.exe` / `Grouper-windows-x64-setup.exe`
-- **macOS (Apple Silicon):** `Grouper-macOS-arm64.zip`
+- **macOS (Apple Silicon):** `Grouper-macOS-arm64.dmg`
 - **iOS:** `Grouper-iOS-source-bundle.zip` (open on macOS with Xcode)
 
 ## Building from Source
