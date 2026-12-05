@@ -1,0 +1,15 @@
+/* No hub is connected (lib/offline.js): controls that need the hub are disabled. */
+
+html.no-hub [data-hub-off] {
+  cursor: not-allowed;
+}
+
+html.no-hub a[data-hub-off] {
+  opacity: 0.55;
+}
+
+.side-signin {
+  width: 100%;
+  justify-content: center;
+  margin-bottom: 6px;
+}

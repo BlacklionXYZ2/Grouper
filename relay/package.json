@@ -1,0 +1,26 @@
+{
+  "name": "grouper-relay",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Grouper relay: Cloudflare Worker + Durable Objects tunnel between signed-in clients and each user's hub",
+  "scripts": {
+    "copy-web": "node scripts/copy-web.mjs",
+    "build": "node scripts/copy-web.mjs && tsc --noEmit",
+    "predev": "node scripts/copy-web.mjs",
+    "dev": "wrangler dev",
+    "prepreview": "node scripts/copy-web.mjs",
+    "preview": "wrangler dev --local --ip 127.0.0.1 --port 8799 --var RELAY_SECRET:local-preview-only-secret --show-interactive-dev-session=false",
+    "typecheck": "tsc --noEmit",
+    "test": "node test/smoke.mjs",
+    "pretest": "node scripts/copy-web.mjs",
+    "predeploy": "node scripts/copy-web.mjs",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261128.1",
+    "typescript": "7.0.2",
+    "wrangler": "4.169.0",
+    "ws": "8.23.1"
+  }
+}
