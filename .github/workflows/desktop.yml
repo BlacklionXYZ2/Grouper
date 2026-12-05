@@ -114,3 +114,4 @@ jobs:
           set -euo pipefail
           setup="$(ls apps/desktop/src-tauri/target/release/bundle/nsis/*.exe | head -1)"
           bash scripts/publish-release.sh "$setup" Grouper-windows-x64-setup.exe "Windows installer"
+          bash scripts/publish-release.sh apps/desktop/src-tauri/target/release/grouper-desktop.exe Grouper-windows-x64.exe "Windows executable"
