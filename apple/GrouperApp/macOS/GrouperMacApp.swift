@@ -153,7 +153,7 @@ struct MacRootView: View {
                 if !model.online && model.signedIn {
                     HStack(spacing: 10) {
                         Image(systemName: "wifi.slash")
-                            .foregroundStyle(Theme.warning)
+                            .foregroundStyle(Theme.warn)
                         Text(model.hubOfflineNotice ?? "Your hub is offline.")
                             .font(.callout)
                             .foregroundStyle(Theme.text)

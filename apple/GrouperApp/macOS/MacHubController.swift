@@ -4,7 +4,7 @@ import GrouperKit
 @MainActor
 final class MacHubController: ObservableObject {
     private static let hostLocallyKey = "grouper.mac.hostHubLocally"
-    static let defaultPort: UInt16 = 47600
+    nonisolated static let defaultPort: UInt16 = 47600
 
     @Published private(set) var running = false
     @Published private(set) var localURL: String?

@@ -100,7 +100,7 @@ struct PhoneRootView: View {
             if !model.online && model.signedIn {
                 HStack(spacing: 8) {
                     Image(systemName: "wifi.slash")
-                        .foregroundStyle(Theme.warning)
+                        .foregroundStyle(Theme.warn)
                     Text(model.hubOfflineNotice ?? "Hub offline — waiting to reconnect…")
                         .font(.caption)
                         .foregroundStyle(Theme.text)
