@@ -160,6 +160,13 @@ final class AppModel: ObservableObject {
     /// Chat views on screen. With one up and the app frontmost, that chat's
     /// approvals show in its dock instead of as notifications.
     var chatViewsOnScreen = 0
+    /// Whether this Mac is currently hosting an embedded local hub.
+    @Published var hostingLocalHub = false
+    /// Shown in the root banner when signed in to the relay while the hub is offline.
+    @Published private(set) var hubOfflineNotice: String?
+    /// Hooks wired by the macOS app to start and claim the in-process Rust hub. Nil on iOS.
+    var onStartLocalHub: (@MainActor (_ installId: String?) async throws -> String)?
+    var onClaimLocalHub: (@MainActor (_ idToken: String, _ deviceName: String?, _ installId: String?) async throws -> (token: String, deviceName: String))?
 
     private static let recentsKey = "grouper.paletteRecents"
     /// The hub the saved device token belongs to, and the name it was registered under.
@@ -364,6 +371,7 @@ final class AppModel: ObservableObject {
             client = api
             signedIn = true
             online = true
+            hubOfflineNotice = nil
             if save {
                 try KeychainStore.save(trimmedAdmin, as: .admin)
             }
@@ -508,9 +516,11 @@ final class AppModel: ObservableObject {
                 // One button, two steps: the relay first, then the hub.
                 let relayResult = try await signInToRelay(hub: validated, oauth: oauth)
                 if relayResult.hubConnected == false {
-                    hubUnreachable = true
-                    relayProblem = HubClientError.hubOffline("").relayProblem
-                    authStatusCheckedFor = currentHub
+                    if onStartLocalHub != nil {
+                        await hostHubOnThisMacWithOAuth(oauth)
+                        return
+                    }
+                    continueOfflineFromRelay()
                     return
                 }
                 // Now that the relay lets us through, learn whether the hub is claimed (setup code).
@@ -566,6 +576,57 @@ final class AppModel: ObservableObject {
             default:
                 errorMessage = GoogleSignIn.message(for: error)
             }
+            return
+        }
+        await connect()
+    }
+
+    /// Enter the app in offline mode when the user is signed in to the relay but their hub is offline.
+    func continueOfflineFromRelay() {
+        errorMessage = nil
+        hubUnreachable = true
+        hubOfflineNotice = "Hub is offline. Grouper will reconnect automatically when it comes back online."
+        signedIn = true
+        online = false
+    }
+
+    /// Start an embedded local hub on this Mac, claim it with Google Sign-In, and connect to it.
+    func hostHubOnThisMacAndSignIn() async {
+        guard let oauth = GoogleSignIn.oauth else {
+            errorMessage = "Google sign-in isn't configured in this build."
+            return
+        }
+        guard !googleBusy else { return }
+        googleBusy = true
+        defer { googleBusy = false }
+        await hostHubOnThisMacWithOAuth(oauth)
+    }
+
+    private func hostHubOnThisMacWithOAuth(_ oauth: GoogleOAuth) async {
+        guard let startLocal = onStartLocalHub, let claimLocal = onClaimLocalHub else {
+            errorMessage = "Local hub hosting is only available on macOS."
+            return
+        }
+        errorMessage = nil
+        refusedDifferentAccount = false
+        do {
+            let localURL = try await startLocal(AppInstall.id)
+            let nonceBytes = (0..<16).map { _ in UInt8.random(in: 0...255) }
+            let nonce = nonceBytes.map { String(format: "%02x", $0) }.joined()
+            let idToken = try await GoogleSignIn.idToken(oauth: oauth, nonce: nonce)
+            let claimed = try await claimLocal(idToken, GoogleSignIn.deviceName, AppInstall.id)
+            try KeychainStore.save(claimed.token, as: .admin)
+            UserDefaults.standard.set(claimed.deviceName, forKey: Self.appDeviceNameKey)
+            UserDefaults.standard.set(GoogleSignInClient.current.rawValue, forKey: Self.appDevicePlatformKey)
+            UserDefaults.standard.set(localURL, forKey: HubAddress.overrideKey)
+            hubURL = localURL
+            adminToken = claimed.token
+            hostingLocalHub = true
+            hubUnreachable = false
+            relayProblem = nil
+            hubOfflineNotice = nil
+        } catch {
+            errorMessage = GoogleSignIn.message(for: error)
             return
         }
         await connect()

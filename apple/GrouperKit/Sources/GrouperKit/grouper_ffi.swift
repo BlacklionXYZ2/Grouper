@@ -471,6 +471,22 @@ private let UNIFFI_CALLBACK_UNEXPECTED_ERROR: Int32 = 2
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterUInt16: FfiConverterPrimitive {
+    typealias FfiType = UInt16
+    typealias SwiftType = UInt16
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UInt16 {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterUInt32: FfiConverterPrimitive {
     typealias FfiType = UInt32
     typealias SwiftType = UInt32
@@ -884,6 +900,220 @@ public func FfiConverterTypeClientListener_lift(_ handle: UInt64) throws -> Clie
 #endif
 public func FfiConverterTypeClientListener_lower(_ value: ClientListener) -> UInt64 {
     return FfiConverterTypeClientListener.lower(value)
+}
+
+
+
+
+
+
+/**
+ * An in-process Grouper hub running on loopback, used by the macOS app to host locally.
+ */
+public protocol EmbeddedHubProtocol: AnyObject, Sendable {
+    
+    /**
+     * Claim this embedded local hub with a Google ID token and issue an admin device token.
+     */
+    func claimLocalClient(idToken: String, client: String, deviceName: String?, installId: String?) throws  -> ClaimedLocalHub
+    
+    /**
+     * Whether the embedded hub is currently running.
+     */
+    func isRunning()  -> Bool
+    
+    /**
+     * Whether the embedded hub has stepped down in favour of a newer hub for the same account.
+     */
+    func isSteppedDown()  -> Bool
+    
+    /**
+     * Stop the embedded hub and release its data-directory lock.
+     */
+    func stop() 
+    
+    /**
+     * Loopback URL where the embedded hub is listening (e.g. `http://127.0.0.1:47600`).
+     */
+    func url()  -> String
+    
+}
+/**
+ * An in-process Grouper hub running on loopback, used by the macOS app to host locally.
+ */
+open class EmbeddedHub: EmbeddedHubProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_grouper_ffi_fn_clone_embeddedhub(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_grouper_ffi_fn_free_embeddedhub(handle, $0) }
+    }
+
+    
+    /**
+     * Start an embedded local hub bound to `127.0.0.1:<port>` using `data_dir`.
+     */
+public static func start(dataDir: String, port: UInt16, installId: String?)throws  -> EmbeddedHub  {
+    return try  FfiConverterTypeEmbeddedHub_lift(try rustCallWithError(FfiConverterTypeClientError_lift) {
+        uniffiCallStatus in
+    uniffi_grouper_ffi_fn_constructor_embeddedhub_start(
+        FfiConverterString.lower(dataDir),
+        FfiConverterUInt16.lower(port),
+        FfiConverterOptionString.lower(installId),uniffiCallStatus
+    )
+})
+}
+    
+
+    
+    /**
+     * Claim this embedded local hub with a Google ID token and issue an admin device token.
+     */
+open func claimLocalClient(idToken: String, client: String, deviceName: String?, installId: String?)throws  -> ClaimedLocalHub  {
+    return try  FfiConverterTypeClaimedLocalHub_lift(try rustCallWithError(FfiConverterTypeClientError_lift) {
+        uniffiCallStatus in
+    uniffi_grouper_ffi_fn_method_embeddedhub_claim_local_client(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(idToken),
+        FfiConverterString.lower(client),
+        FfiConverterOptionString.lower(deviceName),
+        FfiConverterOptionString.lower(installId),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Whether the embedded hub is currently running.
+     */
+open func isRunning() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_grouper_ffi_fn_method_embeddedhub_is_running(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Whether the embedded hub has stepped down in favour of a newer hub for the same account.
+     */
+open func isSteppedDown() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_grouper_ffi_fn_method_embeddedhub_is_stepped_down(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+    /**
+     * Stop the embedded hub and release its data-directory lock.
+     */
+open func stop()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_grouper_ffi_fn_method_embeddedhub_stop(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * Loopback URL where the embedded hub is listening (e.g. `http://127.0.0.1:47600`).
+     */
+open func url() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_grouper_ffi_fn_method_embeddedhub_url(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeEmbeddedHub: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = EmbeddedHub
+
+    public static func lift(_ handle: UInt64) throws -> EmbeddedHub {
+        return EmbeddedHub(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: EmbeddedHub) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> EmbeddedHub {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: EmbeddedHub, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeEmbeddedHub_lift(_ handle: UInt64) throws -> EmbeddedHub {
+    return try FfiConverterTypeEmbeddedHub.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeEmbeddedHub_lower(_ value: EmbeddedHub) -> UInt64 {
+    return FfiConverterTypeEmbeddedHub.lower(value)
 }
 
 
@@ -1870,6 +2100,71 @@ public func FfiConverterTypeCapability_lower(_ value: Capability) -> RustBuffer 
 }
 
 
+/**
+ * Result of claiming an embedded local hub with a Google ID token.
+ */
+public struct ClaimedLocalHub: Equatable, Hashable {
+    public var adminToken: String
+    public var deviceId: String
+    public var deviceName: String
+    public var ownerEmail: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(adminToken: String, deviceId: String, deviceName: String, ownerEmail: String) {
+        self.adminToken = adminToken
+        self.deviceId = deviceId
+        self.deviceName = deviceName
+        self.ownerEmail = ownerEmail
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ClaimedLocalHub: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeClaimedLocalHub: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ClaimedLocalHub {
+        return
+            try ClaimedLocalHub(
+                adminToken: FfiConverterString.read(from: &buf), 
+                deviceId: FfiConverterString.read(from: &buf), 
+                deviceName: FfiConverterString.read(from: &buf), 
+                ownerEmail: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ClaimedLocalHub, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.adminToken, into: &buf)
+        FfiConverterString.write(value.deviceId, into: &buf)
+        FfiConverterString.write(value.deviceName, into: &buf)
+        FfiConverterString.write(value.ownerEmail, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeClaimedLocalHub_lift(_ buf: RustBuffer) throws -> ClaimedLocalHub {
+    return try FfiConverterTypeClaimedLocalHub.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeClaimedLocalHub_lower(_ value: ClaimedLocalHub) -> RustBuffer {
+    return FfiConverterTypeClaimedLocalHub.lower(value)
+}
+
+
 public struct Device: Equatable, Hashable {
     public var id: String
     public var name: String
@@ -2738,6 +3033,21 @@ private let initializationResult: InitializationResult = {
     if (uniffi_grouper_ffi_checksum_method_clientlistener_on_thread() != 5221) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_grouper_ffi_checksum_method_embeddedhub_claim_local_client() != 8599) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_grouper_ffi_checksum_method_embeddedhub_is_running() != 9755) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_grouper_ffi_checksum_method_embeddedhub_is_stepped_down() != 28060) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_grouper_ffi_checksum_method_embeddedhub_stop() != 2691) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_grouper_ffi_checksum_method_embeddedhub_url() != 47303) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_grouper_ffi_checksum_method_grouperclient_start() != 55534) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -2763,6 +3073,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_grouper_ffi_checksum_method_toolhandler_call_tool() != 31534) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_grouper_ffi_checksum_constructor_embeddedhub_start() != 10973) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_grouper_ffi_checksum_constructor_grouperclient_new() != 47457) {

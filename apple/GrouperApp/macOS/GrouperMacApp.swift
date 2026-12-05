@@ -7,6 +7,7 @@ import UserNotifications
 struct GrouperMacApp: App {
     @StateObject private var model = AppModel()
     @StateObject private var node = MacNodeController()
+    @StateObject private var localHub = MacHubController()
 
     init() {
         // Local approval notifications (Shared/ApprovalNotifications.swift). Set
@@ -17,7 +18,13 @@ struct GrouperMacApp: App {
     var body: some Scene {
         WindowGroup("Grouper", id: "main") {
             Group { if model.signedIn { MacRootView() } else { SignInView() } }
-                .environmentObject(model).environmentObject(node).tint(Theme.accent)
+                .environmentObject(model).environmentObject(node).environmentObject(localHub).tint(Theme.accent)
+                .task {
+                    wireLocalHub()
+                    if localHub.hostLocally && !localHub.running {
+                        _ = try? await localHub.start(installId: AppInstall.id)
+                    }
+                }
                 // The node runs on this Mac's own device token, whether or not the window is
                 // signed in: signing out keeps it serving; "Sign out and remove this Mac" stops it.
                 .onChange(of: model.nodeTarget, initial: true) { _, target in node.apply(target) }
@@ -51,6 +58,23 @@ struct GrouperMacApp: App {
 
     private func takeApprovalRoute() {
         if let route = ApprovalRouteInbox.take() { model.openApprovalRoute(route) }
+    }
+
+    private func wireLocalHub() {
+        model.hostingLocalHub = localHub.hostLocally || localHub.running
+        model.onStartLocalHub = { [weak localHub] installId in
+            guard let localHub else {
+                throw NSError(domain: "GrouperMacHub", code: 2, userInfo: [NSLocalizedDescriptionKey: "Local hub controller unavailable."])
+            }
+            return try await localHub.start(installId: installId)
+        }
+        model.onClaimLocalHub = { [weak localHub] idToken, deviceName, installId in
+            guard let localHub else {
+                throw NSError(domain: "GrouperMacHub", code: 2, userInfo: [NSLocalizedDescriptionKey: "Local hub controller unavailable."])
+            }
+            let claimed = try await localHub.claim(idToken: idToken, deviceName: deviceName, installId: installId)
+            return (token: claimed.adminToken, deviceName: claimed.deviceName)
+        }
     }
 }
 
@@ -125,12 +149,38 @@ struct MacRootView: View {
                 }
             }
         } detail: {
-            switch section ?? .newChat {
-            case .chat, .newChat: NavigationStack { ChatView() }
-            case .devices: DevicesView()
-            case .models: NavigationStack { ModelsListView(highlighted: highlightedModel) }
-            case .usage: UsageView()
-            case .settings: NavigationStack { SettingsView() }
+            VStack(spacing: 0) {
+                if !model.online && model.signedIn {
+                    HStack(spacing: 10) {
+                        Image(systemName: "wifi.slash")
+                            .foregroundStyle(Theme.warning)
+                        Text(model.hubOfflineNotice ?? "Your hub is offline.")
+                            .font(.callout)
+                            .foregroundStyle(Theme.text)
+                        Spacer()
+                        Button("Host hub on this Mac") {
+                            Task { await model.hostHubOnThisMacAndSignIn() }
+                        }
+                        .disabled(model.googleBusy)
+                        Button("Retry") {
+                            Task { await model.connect(save: false) }
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Theme.surface)
+                    Divider()
+                }
+                Group {
+                    switch section ?? .newChat {
+                    case .chat, .newChat: NavigationStack { ChatView() }
+                    case .devices: DevicesView()
+                    case .models: NavigationStack { ModelsListView(highlighted: highlightedModel) }
+                    case .usage: UsageView()
+                    case .settings: NavigationStack { SettingsView() }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .focusedSceneValue(\.commandPalette, $showPalette)

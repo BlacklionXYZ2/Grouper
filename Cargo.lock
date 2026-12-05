@@ -962,6 +962,7 @@ version = "0.1.0"
 dependencies = [
  "core-client",
  "core-sync",
+ "hub",
  "serde_json",
  "thiserror",
  "tokio",

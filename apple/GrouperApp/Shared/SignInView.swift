@@ -141,6 +141,12 @@ struct SignInView: View {
                     .font(.callout)
                     .foregroundStyle(Theme.text2)
             }
+            if model.relayStatus?.signedIn == true {
+                Button("Continue offline") {
+                    model.continueOfflineFromRelay()
+                }
+                .buttonStyle(.borderedProminent)
+            }
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
                 Text("Checking again automatically…")
@@ -149,10 +155,15 @@ struct SignInView: View {
             .foregroundStyle(Theme.text3)
             #else
             if model.relayProblem == nil {
-                Text("Check that your hub is running and reachable at \(HubAddress.displayHost(model.hubURL)).")
+                Text("Check that your hub is running and reachable at \(HubAddress.displayHost(model.hubURL)), or host the hub on this Mac.")
                     .font(.callout)
                     .foregroundStyle(Theme.text2)
             }
+            Button("Host hub on this Mac & sign in") {
+                Task { await model.hostHubOnThisMacAndSignIn() }
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(model.googleBusy)
             #endif
             Button("Try again") {
                 Task { await model.checkAuthStatus(force: true) }

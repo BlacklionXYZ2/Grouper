@@ -321,6 +321,46 @@ void uniffi_grouper_ffi_fn_method_clientlistener_on_presence(uint64_t ptr, RustB
 void uniffi_grouper_ffi_fn_method_clientlistener_on_thread(uint64_t ptr, RustBuffer thread_id, RustBuffer title, RustBuffer state, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_CLONE_EMBEDDEDHUB
+#define UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_CLONE_EMBEDDEDHUB
+uint64_t uniffi_grouper_ffi_fn_clone_embeddedhub(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_FREE_EMBEDDEDHUB
+#define UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_FREE_EMBEDDEDHUB
+void uniffi_grouper_ffi_fn_free_embeddedhub(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_CONSTRUCTOR_EMBEDDEDHUB_START
+#define UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_CONSTRUCTOR_EMBEDDEDHUB_START
+uint64_t uniffi_grouper_ffi_fn_constructor_embeddedhub_start(RustBuffer data_dir, uint16_t port, RustBuffer install_id, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_METHOD_EMBEDDEDHUB_CLAIM_LOCAL_CLIENT
+#define UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_METHOD_EMBEDDEDHUB_CLAIM_LOCAL_CLIENT
+RustBuffer uniffi_grouper_ffi_fn_method_embeddedhub_claim_local_client(uint64_t ptr, RustBuffer id_token, RustBuffer client, RustBuffer device_name, RustBuffer install_id, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_METHOD_EMBEDDEDHUB_IS_RUNNING
+#define UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_METHOD_EMBEDDEDHUB_IS_RUNNING
+int8_t uniffi_grouper_ffi_fn_method_embeddedhub_is_running(uint64_t ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_METHOD_EMBEDDEDHUB_IS_STEPPED_DOWN
+#define UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_METHOD_EMBEDDEDHUB_IS_STEPPED_DOWN
+int8_t uniffi_grouper_ffi_fn_method_embeddedhub_is_stepped_down(uint64_t ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_METHOD_EMBEDDEDHUB_STOP
+#define UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_METHOD_EMBEDDEDHUB_STOP
+void uniffi_grouper_ffi_fn_method_embeddedhub_stop(uint64_t ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_METHOD_EMBEDDEDHUB_URL
+#define UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_METHOD_EMBEDDEDHUB_URL
+RustBuffer uniffi_grouper_ffi_fn_method_embeddedhub_url(uint64_t ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_CLONE_GROUPERCLIENT
 #define UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_FN_CLONE_GROUPERCLIENT
 uint64_t uniffi_grouper_ffi_fn_clone_grouperclient(uint64_t handle, RustCallStatus *_Nonnull out_status
@@ -701,6 +741,36 @@ uint16_t uniffi_grouper_ffi_checksum_method_clientlistener_on_thread(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_CHECKSUM_METHOD_EMBEDDEDHUB_CLAIM_LOCAL_CLIENT
+#define UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_CHECKSUM_METHOD_EMBEDDEDHUB_CLAIM_LOCAL_CLIENT
+uint16_t uniffi_grouper_ffi_checksum_method_embeddedhub_claim_local_client(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_CHECKSUM_METHOD_EMBEDDEDHUB_IS_RUNNING
+#define UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_CHECKSUM_METHOD_EMBEDDEDHUB_IS_RUNNING
+uint16_t uniffi_grouper_ffi_checksum_method_embeddedhub_is_running(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_CHECKSUM_METHOD_EMBEDDEDHUB_IS_STEPPED_DOWN
+#define UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_CHECKSUM_METHOD_EMBEDDEDHUB_IS_STEPPED_DOWN
+uint16_t uniffi_grouper_ffi_checksum_method_embeddedhub_is_stepped_down(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_CHECKSUM_METHOD_EMBEDDEDHUB_STOP
+#define UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_CHECKSUM_METHOD_EMBEDDEDHUB_STOP
+uint16_t uniffi_grouper_ffi_checksum_method_embeddedhub_stop(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_CHECKSUM_METHOD_EMBEDDEDHUB_URL
+#define UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_CHECKSUM_METHOD_EMBEDDEDHUB_URL
+uint16_t uniffi_grouper_ffi_checksum_method_embeddedhub_url(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_CHECKSUM_METHOD_GROUPERCLIENT_START
 #define UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_CHECKSUM_METHOD_GROUPERCLIENT_START
 uint16_t uniffi_grouper_ffi_checksum_method_grouperclient_start(void
@@ -752,6 +822,12 @@ uint16_t uniffi_grouper_ffi_checksum_method_syncstore_sync_once(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_CHECKSUM_METHOD_TOOLHANDLER_CALL_TOOL
 #define UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_CHECKSUM_METHOD_TOOLHANDLER_CALL_TOOL
 uint16_t uniffi_grouper_ffi_checksum_method_toolhandler_call_tool(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_CHECKSUM_CONSTRUCTOR_EMBEDDEDHUB_START
+#define UNIFFI_FFIDEF_UNIFFI_GROUPER_FFI_CHECKSUM_CONSTRUCTOR_EMBEDDEDHUB_START
+uint16_t uniffi_grouper_ffi_checksum_constructor_embeddedhub_start(void
     
 );
 #endif

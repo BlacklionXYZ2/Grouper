@@ -499,3 +499,114 @@ pub fn core_version() -> String {
     core_client::CLIENT_VERSION.to_string()
 }
 
+/// Result of claiming an embedded local hub with a Google ID token.
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct ClaimedLocalHub {
+    pub admin_token: String,
+    pub device_id: String,
+    pub device_name: String,
+    pub owner_email: String,
+}
+
+/// An in-process Grouper hub running on loopback, used by the macOS app to host locally.
+#[derive(uniffi::Object)]
+pub struct EmbeddedHub {
+    rt: Arc<tokio::runtime::Runtime>,
+    handle: Mutex<Option<Arc<hub::host::HubHandle>>>,
+    url: String,
+}
+
+#[uniffi::export]
+impl EmbeddedHub {
+    /// Start an embedded local hub bound to `127.0.0.1:<port>` using `data_dir`.
+    #[uniffi::constructor]
+    pub fn start(
+        data_dir: String,
+        port: u16,
+        install_id: Option<String>,
+    ) -> Result<Arc<Self>, ClientError> {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .thread_name("grouper-hub")
+            .build()
+            .map_err(|e| ClientError::Invalid { message: format!("starting hub runtime: {e}") })?;
+        let addr: std::net::SocketAddr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+        let handle = rt
+            .block_on(hub::host::start_with_install(&data_dir, &[addr], install_id.as_deref()))
+            .map_err(|e| ClientError::Invalid { message: format!("starting local hub: {e}") })?;
+        let bound_port = handle.binds().first().map(|a| a.port()).unwrap_or(port);
+        let url = format!("http://127.0.0.1:{bound_port}");
+        Ok(Arc::new(Self {
+            rt: Arc::new(rt),
+            handle: Mutex::new(Some(Arc::new(handle))),
+            url,
+        }))
+    }
+
+    /// Loopback URL where the embedded hub is listening (e.g. `http://127.0.0.1:47600`).
+    pub fn url(&self) -> String {
+        self.url.clone()
+    }
+
+    /// Whether the embedded hub is currently running.
+    pub fn is_running(&self) -> bool {
+        self.handle.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+    }
+
+    /// Whether the embedded hub has stepped down in favour of a newer hub for the same account.
+    pub fn is_stepped_down(&self) -> bool {
+        self.handle
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|h| h.is_stepped_down())
+    }
+
+    /// Claim this embedded local hub with a Google ID token and issue an admin device token.
+    pub fn claim_local_client(
+        &self,
+        id_token: String,
+        client: String,
+        device_name: Option<String>,
+        install_id: Option<String>,
+    ) -> Result<ClaimedLocalHub, ClientError> {
+        let handle = self
+            .handle
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .ok_or_else(|| ClientError::Invalid { message: "local hub is stopped".into() })?;
+        let (owner, issued) = self
+            .rt
+            .block_on(handle.claim_local_client(
+                &id_token,
+                &client,
+                device_name.as_deref(),
+                install_id.as_deref(),
+            ))
+            .map_err(|e| ClientError::Invalid { message: format!("claiming local hub: {e}") })?;
+        Ok(ClaimedLocalHub {
+            admin_token: issued.token,
+            device_id: issued.device.id,
+            device_name: issued.device.name,
+            owner_email: owner.email,
+        })
+    }
+
+    /// Stop the embedded hub and release its data-directory lock.
+    pub fn stop(&self) {
+        let handle = self.handle.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(handle) = handle {
+            self.rt.block_on(handle.stop());
+        }
+    }
+}
+
+impl Drop for EmbeddedHub {
+    fn drop(&mut self) {
+        if let Some(handle) = self.handle.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            self.rt.block_on(handle.stop());
+        }
+    }
+}
+

@@ -12,6 +12,7 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     DEVELOPMENT_TEAM: ""
+    ENABLE_DEBUG_DYLIB: NO
 targets:
   # VERIFY ON MAC: Add entitlements once signed with a team:
   # - com.apple.developer.usernotifications.time-sensitive (for approval notifications during Focus)

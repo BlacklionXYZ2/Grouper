@@ -96,6 +96,26 @@ struct PhoneRootView: View {
         // VERIFY ON MAC: Confirm tabBarMinimizeBehavior(.onScrollDown) coordinates cleanly with ChatView's .safeAreaBar(edge: .bottom) composer on iOS 26.
         .tabBarMinimizeBehavior(.onScrollDown)
         .tint(Theme.accent)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if !model.online && model.signedIn {
+                HStack(spacing: 8) {
+                    Image(systemName: "wifi.slash")
+                        .foregroundStyle(Theme.warning)
+                    Text(model.hubOfflineNotice ?? "Hub offline — waiting to reconnect…")
+                        .font(.caption)
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(2)
+                    Spacer()
+                    Button("Retry") {
+                        Task { await model.connect(save: false) }
+                    }
+                    .font(.caption.weight(.semibold))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(.ultraThinMaterial)
+            }
+        }
         // A notification opened a chat's approval dock: show the Chat tab.
         .onChange(of: model.chatRevealRequest) { _, _ in selection = PhoneTab.chat }
         .onReceive(NotificationCenter.default.publisher(for: .grouperOpenTab)) { note in
