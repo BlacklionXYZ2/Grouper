@@ -394,6 +394,8 @@ pub enum HubMessage {
     /// Stop work on a model call hosted by this device.
     ModelCancel { call_id: String },
     Pong,
+    /// Ask the device to immediately rescan installed CLI harnesses and report back.
+    RescanHarnesses,
     Error { message: String },
     /// The account's providers and keys, sent on connect and whenever they change.
     Providers { providers: Vec<ProviderConfig> },

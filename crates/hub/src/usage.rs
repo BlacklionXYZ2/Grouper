@@ -699,6 +699,8 @@ pub(crate) fn after_device_thread(hub: &Arc<Hub>, device_id: &str, thread_id: &s
 /// Refresh all supported providers and online opted-in device probes. One failure doesn't
 /// affect the others, and a failed provider writes no partial observations.
 pub async fn refresh(hub: &Hub) -> RefreshResult {
+    // Ask all connected devices to rescan installed CLI harnesses and sign-in states immediately.
+    hub.broadcast(core_protocol::HubMessage::RescanHarnesses).await;
     let providers = match hub.db.providers() {
         Ok(providers) => providers,
         Err(error) => {

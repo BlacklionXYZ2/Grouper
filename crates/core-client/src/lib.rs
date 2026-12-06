@@ -828,7 +828,8 @@ async fn connect_once(
         out_tx.clone(),
         on_overflow.clone(),
     );
-    let _harnesses = harness::HarnessSession::start(host.subscribe(), out_tx.clone(), on_overflow);
+    let (rescan_tx, rescan_rx) = tokio::sync::watch::channel(0u64);
+    let _harnesses = harness::HarnessSession::start(host.subscribe(), rescan_rx, out_tx.clone(), on_overflow);
     let mut ping = tokio::time::interval(Duration::from_secs(PING_INTERVAL_SECS));
     ping.tick().await;
 
@@ -861,6 +862,9 @@ async fn connect_once(
                         events.status(Status::Connected { device_id });
                     }
                     Ok(HubMessage::Presence { devices }) => events.presence(devices),
+                    Ok(HubMessage::RescanHarnesses) => {
+                        let _ = rescan_tx.send(rescan_tx.borrow().wrapping_add(1));
+                    }
                     Ok(HubMessage::Mcp { message }) => {
                         if let Err(mpsc::error::TrySendError::Full(_)) = mcp.incoming.try_send(message) {
                             return Outcome::Retry("MCP incoming queue full".into());

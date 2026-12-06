@@ -425,7 +425,7 @@ impl Hub {
         }
     }
 
-    async fn broadcast(&self, msg: HubMessage) {
+    pub(crate) async fn broadcast(&self, msg: HubMessage) {
         let mut live = self.live.lock().await;
         let mut overflowed = Vec::new();
         for (device_id, l) in live.iter() {

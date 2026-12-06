@@ -254,10 +254,12 @@ impl Drop for HarnessSession {
 impl HarnessSession {
     pub(crate) fn start(
         mut mcp_changes: watch::Receiver<u64>,
+        mut rescan: watch::Receiver<u64>,
         out: mpsc::Sender<NodeMessage>,
         on_overflow: Arc<dyn Fn() + Send + Sync>,
     ) -> Self {
         mcp_changes.borrow_and_update();
+        rescan.borrow_and_update();
         let task = tokio::spawn(async move {
             let mut last_sent: Option<Vec<DetectedHarness>> = None;
             let mut ticker = tokio::time::interval(SCAN_INTERVAL);
@@ -293,6 +295,12 @@ impl HarnessSession {
                         if changed.is_err() {
                             break;
                         }
+                    }
+                    r = rescan.changed() => {
+                        if r.is_err() {
+                            break;
+                        }
+                        last_sent = None;
                     }
                 }
             }

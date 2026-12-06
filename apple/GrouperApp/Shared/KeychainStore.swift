@@ -136,8 +136,8 @@ enum KeychainStore {
         let status = SecItemUpdate(base as CFDictionary, [kSecValueData as String: data] as CFDictionary)
         if status == errSecItemNotFound {
             var create = base
-            create[kSecValueData as String: data]
-            create[kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+            create[kSecValueData as String] = data
+            create[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
             let created = SecItemAdd(create as CFDictionary, nil)
             guard created == errSecSuccess else { throw KeychainError.status(created) }
         } else if status != errSecSuccess {
