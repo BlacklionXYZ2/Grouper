@@ -132,7 +132,9 @@ struct DevicesView: View {
             .grouperListBackground()
             .navigationTitle("Devices")
             .navigationDestination(for: String.self) { id in
-                if let device = model.devices.first(where: { $0.id == id }) { DeviceDetailView(device: device) }
+                if let device = model.devices.first(where: { $0.id == id }) {
+                    DeviceDetailView(device: device, isHubDevice: moveStore.isHubDeviceRow(device.id))
+                }
             }
             .refreshable {
                 await model.refreshDevices()
@@ -497,6 +499,7 @@ private struct HubBadge: View {
 }
 
 private struct HubSummaryCard: View {
+    @EnvironmentObject private var model: AppModel
     let hubInstall: InstallDevice?
     let hubIdentity: HubIdentity?
     let hubSince: UInt64?
@@ -549,6 +552,21 @@ private struct HubSummaryCard: View {
                     .font(Theme.Typeface.meta)
                     .foregroundStyle(Theme.text3)
             }
+            #if os(macOS)
+            if !online || !moveAPIAvailable || !model.hostingLocalHub {
+                Button {
+                    Task { await model.hostHubOnThisMacAndSignIn() }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "desktopcomputer")
+                            .accessibilityHidden(true)
+                        Text("Take over as hub on this Mac")
+                    }
+                }
+                .buttonStyle(GrouperActionButtonStyle(kind: .outline))
+                .disabled(model.googleBusy || moving)
+            }
+            #endif
         }
         .grouperCard(padding: 14)
     }
@@ -1178,8 +1196,13 @@ private struct HubMoveProgressView: View {
 
 struct DeviceDetailView: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
     let device: DeviceInfo
+    var isHubDevice = false
     @State private var bypassCandidate: ToolInfo?
+    @State private var confirmRemove = false
+    @State private var removing = false
+    @State private var removeError: String?
 
     var body: some View {
         List {
@@ -1195,10 +1218,42 @@ struct DeviceDetailView: View {
                 Section("Unavailable") { toolRows(tools.filter { !$0.available }) }
                     .listRowBackground(Theme.surface)
             }
+            if !isHubDevice && device.id != "hub" {
+                Section {
+                    Button(removing ? "Removing…" : "Remove device", role: .destructive) {
+                        confirmRemove = true
+                    }
+                    .disabled(removing || !model.online)
+                    if let removeError {
+                        Text(removeError)
+                            .font(.caption)
+                            .foregroundStyle(Theme.danger)
+                    }
+                }
+                .listRowBackground(Theme.surface)
+            }
         }
         .grouperListBackground()
         .navigationTitle(device.name)
         .task(id: device.id) { await model.loadTools(deviceId: device.id) }
+        .confirmationDialog("Remove \(device.name)?", isPresented: $confirmRemove, titleVisibility: .visible) {
+            Button("Remove device", role: .destructive) {
+                removing = true
+                removeError = nil
+                Task {
+                    do {
+                        try await model.removeDevice(id: device.id)
+                        dismiss()
+                    } catch {
+                        removeError = error.localizedDescription
+                    }
+                    removing = false
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This revokes its credentials and removes it from your account.")
+        }
         .confirmationDialog("Always run \(bypassCandidate?.name ?? "this tool")?", isPresented: Binding(
             get: { bypassCandidate != nil }, set: { if !$0 { bypassCandidate = nil } }
         ), titleVisibility: .visible) {

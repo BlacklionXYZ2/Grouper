@@ -422,7 +422,7 @@ public struct MoveStatus: Codable, Equatable, Sendable {
         self.preMoveBackup = preMoveBackup
     }
 
-    /// Plain-language progress summary, e.g. `Moving your hub to Your Mac… copying (62%)`.
+    /// Plain-language progress summary, e.g. `Moving your hub to Alex's Mac… copying (62%)`.
     public var summaryLine: String {
         let target = targetName ?? targetDeviceId ?? "new hub"
         switch state {

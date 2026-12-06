@@ -5,7 +5,7 @@ name = "grouper-desktop"
 description = "Grouper Windows desktop shell (Tauri 2): embedded local hub and device node"
 version = "0.1.0"
 edition = "2024"
-license = "MIT"
+license = "UNLICENSED"
 default-run = "grouper-desktop"
 
 [[bin]]

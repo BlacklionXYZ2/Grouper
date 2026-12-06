@@ -1,4 +1,4 @@
-//! Sign in with Google: one owner per hub.
+//! Sign in with Google: one owner per hub (`docs/accounts-design.md`).
 //!
 //! - Every client signs in with Google itself and hands the hub a Google **ID token**. The hub
 //!   checks it on its own: RS256 signature against Google's published keys (cached per
@@ -44,14 +44,18 @@ use crate::db::{Auth, Db, now, random_hex};
 use crate::registry::deny_unless_admin;
 use crate::server::{Hub, err};
 
-/// Default trusted Google OAuth client IDs (iOS, macOS, web, Windows desktop) when `GROUPER_GOOGLE_CLIENT_IDS` is unset.
+/// Grouper's own Google OAuth client IDs (iOS app, Mac app, web, Windows desktop), trusted when `GROUPER_GOOGLE_CLIENT_IDS` is unset.
+// Grouper's official OAuth clients: iPhone app, Mac app, web, Windows desktop. Public identifiers.
+// The Desktop id matches `DEFAULT_DESKTOP_CLIENT_ID` in `apps/desktop/src-tauri/src/oauth.rs`
+// so the hub accepts the Windows desktop token. `GROUPER_GOOGLE_CLIENT_IDS` replaces this list.
 const DEFAULT_CLIENT_IDS: &[&str] = &[
     "998648431961-aeomun58v9i625ofsprfc5oroalv233t.apps.googleusercontent.com",
     "998648431961-cnc9c9930iacdrs9u7b25cgtp7g26f9q.apps.googleusercontent.com",
     "998648431961-dh13qf3a3c596iadav1vmfnljr3j0dhr.apps.googleusercontent.com",
     "998648431961-cnsmfnl624ctrmrk8b5dp06g09h64qns.apps.googleusercontent.com",
 ];
-/// Default Google "Web application" client ID for browsers. Empty turns browser Google sign-in off.
+/// Grouper's Google "Web application" client, for browsers. Empty turns browser Google sign-in off.
+// Grouper's official web client; its only redirect URI is the shared return page on grouper.clockmillbarn.uk.
 const DEFAULT_WEB_CLIENT_ID: &str = "998648431961-dh13qf3a3c596iadav1vmfnljr3j0dhr.apps.googleusercontent.com";
 /// The return page registered on the web client.
 const DEFAULT_RETURN_URL: &str = "https://grouper.clockmillbarn.uk/oauth/google/return";

@@ -1067,12 +1067,46 @@ function renderDetail(container, id) {
 
   function renderBar() {
     const d = device();
+    const hubDevId = store.hub?.hub_device_id;
+    const devIds = [d?.id, ...(Array.isArray(d?.aliases) ? d.aliases : [])].filter(Boolean);
+    const isActiveHub = id === 'hub' || (hubDevId && devIds.includes(hubDevId));
+    const removeBtn =
+      isAdmin() && d && !isActiveHub
+        ? h(
+            'button',
+            {
+              class: 'btn btn-sm btn-danger',
+              type: 'button',
+              onclick: async () => {
+                if (
+                  !(await confirmAction({
+                    title: `Remove ${d.name || d.id}?`,
+                    body: 'This revokes its credentials and removes it from your account.',
+                    confirmLabel: 'Remove',
+                    danger: true,
+                  }))
+                )
+                  return;
+                try {
+                  await del(`/v1/devices/${enc(d.id)}`);
+                  toast(`Removed ${d.name || d.id}.`);
+                  await loadDevices();
+                  location.hash = '#/devices';
+                } catch (err) {
+                  toastError(err);
+                }
+              },
+            },
+            'Remove device',
+          )
+        : null;
     setChildren(
       barSlot,
       bar({
         title: d?.name || id,
         caption: d ? `${d.online ? 'Online' : 'Offline'} · ${d.platform}` : 'Device',
         back: '#/devices',
+        actions: removeBtn ? [removeBtn] : [],
       }),
     );
   }

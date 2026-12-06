@@ -179,12 +179,17 @@ public actor HubClient {
     public func rules() async throws -> [PriorityRule] { try await get(["v1", "registry", "rules"]) }
 
     @discardableResult
-    public func sendChat(text: String, conversationId: String? = nil, mode: String? = nil, model: String? = nil) async throws -> ChatResponse {
-        try await send(["v1", "chat"], method: "POST", body: ChatRequest(conversationId: conversationId, mode: mode, text: text, model: model))
+    public func sendChat(text: String, conversationId: String? = nil, mode: String? = nil, model: String? = nil,
+                         effort: String? = nil, ultracode: Bool = false) async throws -> ChatResponse {
+        try await send(["v1", "chat"], method: "POST",
+                       body: ChatRequest(conversationId: conversationId, mode: mode, text: text, model: model,
+                                         effort: effort, ultracode: ultracode ? true : nil))
     }
 
-    public func setConversationModel(_ model: String?, conversationId: String) async throws -> ConversationInfo {
-        try await send(["v1", "conversations", conversationId, "model"], method: "POST", body: ConversationModelRequest(model: model))
+    public func setConversationModel(_ model: String?, conversationId: String,
+                                     effort: String? = nil, ultracode: Bool? = nil) async throws -> ConversationInfo {
+        try await send(["v1", "conversations", conversationId, "model"], method: "POST",
+                       body: ConversationModelRequest(model: model, effort: effort, ultracode: ultracode))
     }
 
     @discardableResult public func messageThread(id: String, text: String) async throws -> MutationResponse {
@@ -382,8 +387,8 @@ public actor HubClient {
 }
 
 private struct EmptyRequest: Codable {}
-private struct ChatRequest: Codable { let conversationId: String?; let mode: String?; let text: String; let model: String? }
-private struct ConversationModelRequest: Codable { let model: String? }
+private struct ChatRequest: Codable { let conversationId: String?; let mode: String?; let text: String; let model: String?; let effort: String?; let ultracode: Bool? }
+private struct ConversationModelRequest: Codable { let model: String?; let effort: String?; let ultracode: Bool? }
 private struct TextRequest: Codable { let text: String }
 private struct RatingRequest: Codable { let rating: String }
 private struct ApprovalDecision: Codable { let approve: Bool }

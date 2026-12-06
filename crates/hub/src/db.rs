@@ -93,7 +93,7 @@ pub(crate) fn canonical_install_id<'a>(install_id: &'a str, install_kind: Option
     install_id
 }
 
-/// What older apps put in front of the name of their sign-in device ("Grouper on User's Mac").
+/// What older apps put in front of the name of their sign-in device ("Grouper on Alex's Mac").
 const APP_NAME_PREFIX: &str = "Grouper on ";
 
 /// A device name as people see it: the machine's own name, without the "Grouper on " that an

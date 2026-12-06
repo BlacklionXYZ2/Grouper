@@ -15,7 +15,7 @@
 
 import { h, icon, setChildren, setText, setAttr } from '../lib/dom.js';
 import { get, isAbort } from '../lib/api.js';
-import { store, on, isAdmin, deviceName, findDevice } from '../lib/store.js';
+import { store, on, isAdmin, deviceName, deviceOnline, findDevice } from '../lib/store.js';
 import { familyKey, familyMark, familyInfo } from '../lib/family.js';
 
 let providersCache = null; // the last GET /v1/providers, shared between openings
@@ -182,6 +182,14 @@ export function parseAntigravityEffort(m, provider) {
   const rawDisplay = String(m?.display_name || baseModel).trim();
   const displayName = rawDisplay.replace(/\s*\((Minimal|Low|Medium|High|XHigh|Max)\)\s*$/i, '').trim() || baseModel;
   return { baseModel, effort, displayName };
+}
+
+export function cleanModelDisplayName(m, provider = null) {
+  if (!m) return '';
+  const parsed = parseAntigravityEffort(m, provider);
+  if (parsed) return parsed.displayName;
+  if (isHarnessModel(m, provider)) return m.display_name || m.model || m.id;
+  return m.display_name || m.id;
 }
 
 /** At most one right-aligned badge: Harness, Local (with host device if remote-hosted) or Free. */
@@ -390,9 +398,15 @@ export function openModelPicker({ role, current = '', effort = '', opener = null
 
     function renderCurrent() {
       const d = roleDefault();
+      const providers = new Map(providerList().map((p) => [p.id, p]));
+      const curEntry = current ? store.models.find((m) => m.id === current) : null;
+      const curLabel = current
+        ? (curEntry ? cleanModelDisplayName(curEntry, providers.get(curEntry.provider_id)) : current)
+        : '';
+      const defLabel = d ? cleanModelDisplayName(d, providers.get(d.provider_id)) : '';
       setText(
         currentEl,
-        current ? `Current: ${current}` : `Current: Default model${d ? ` (uses ${d.id})` : ''}`,
+        current ? `Current: ${curLabel}` : `Current: Default model${defLabel ? ` (uses ${defLabel})` : ''}`,
       );
     }
 
@@ -452,6 +466,7 @@ export function openModelPicker({ role, current = '', effort = '', opener = null
       const cliName = harnessCliName(rep, group.provider);
       const devId = harnessDeviceId(rep, group.provider);
       const dev = devId ? findDevice(devId) : null;
+      const devOnline = devId ? deviceOnline(devId) : false;
       const devName = devId ? deviceName(devId) : 'unknown device';
       const canOrch = [...group.variants.values()].some((v) => v.can_orchestrate);
       const disabled = role === 'orchestrator' && !canOrch;
@@ -462,7 +477,7 @@ export function openModelPicker({ role, current = '', effort = '', opener = null
       const effortsList = EFFORT_ORDER.filter((e) => group.variants.has(e)).map((e) => EFFORT_LABELS[e] || e).join(' / ');
       const subItems = [
         h('span', { class: 'mp-opt-provider' }, `${cliName} on ${devName}`),
-        dev ? h('span', null, dev.online ? 'online' : 'offline') : null,
+        (dev || devId === 'hub') ? h('span', null, devOnline ? 'online' : 'offline') : null,
         h('span', { class: 'mp-price' }, `Efforts: ${effortsList}`),
         role === 'orchestrator'
           ? h('span', { class: 'mp-opt-note' }, canOrch ? 'Orchestrates via MCP' : 'Standard chats and threads only')
@@ -498,6 +513,7 @@ export function openModelPicker({ role, current = '', effort = '', opener = null
       const cliName = harnessCliName(m, provider);
       const devId = harnessDeviceId(m, provider);
       const dev = devId ? findDevice(devId) : null;
+      const devOnline = devId ? deviceOnline(devId) : false;
       const devName = devId ? deviceName(devId) : 'unknown device';
       const canOrch = Boolean(m.can_orchestrate);
       const disabled = role === 'orchestrator' && !canOrch;
@@ -505,7 +521,7 @@ export function openModelPicker({ role, current = '', effort = '', opener = null
       itemByKey.set(key, { kind: 'single', modelEntry: m, provider });
       const subItems = [
         h('span', { class: 'mp-opt-provider' }, `${cliName} on ${devName}`),
-        dev ? h('span', null, dev.online ? 'online' : 'offline') : null,
+        (dev || devId === 'hub') ? h('span', null, devOnline ? 'online' : 'offline') : null,
         h('span', { class: 'mp-price' }, 'Subscription'),
         role === 'orchestrator'
           ? h('span', { class: 'mp-opt-note' }, canOrch ? 'Orchestrates via MCP' : 'Standard chats and threads only')
@@ -628,7 +644,7 @@ export function openModelPicker({ role, current = '', effort = '', opener = null
               'div',
               { class: 'mp-opt-text' },
               h('div', { class: 'mp-opt-line' }, h('span', { class: 'mp-opt-id' }, 'Default model')),
-              h('div', { class: 'mp-opt-meta meta mp-opt-sub' }, h('span', null, d ? `Uses ${d.id}` : `The hub's ${role} default`)),
+              h('div', { class: 'mp-opt-meta meta mp-opt-sub' }, h('span', null, d ? `Uses ${cleanModelDisplayName(d, providers.get(d.provider_id))}` : `The hub's ${role} default`)),
             ),
           ),
           current === '',
@@ -651,12 +667,15 @@ export function openModelPicker({ role, current = '', effort = '', opener = null
 
       harnessProviderIds.forEach((pid, g) => {
         const p = providers.get(pid);
+        const signIn = harnessSignInInfo(p);
+        if (signIn && signIn.tone !== 'ok') return;
         const rawModels = harnessByProvider.get(pid).sort((a, b) => a.model.localeCompare(b.model) || a.id.localeCompare(b.id));
         const items = buildHarnessItems(rawModels, p);
         const first = rawModels[0];
         const cliName = harnessCliName(first, p);
         const devId = harnessDeviceId(first, p);
         const dev = devId ? findDevice(devId) : null;
+        const devOnline = devId ? deviceOnline(devId) : false;
         const devLabel = devId ? deviceName(devId) : 'Unknown device';
         const labelId = `mp-hg-${g}`;
         const rowsId = `mp-hrows-${g}`;
@@ -677,7 +696,11 @@ export function openModelPicker({ role, current = '', effort = '', opener = null
           icon(expanded ? 'down' : 'chevron'),
           h('span', { class: 'mp-provider-id', id: labelId }, `${cliName} · ${devLabel} · ${total}`),
           h('span', { class: 'badge accent' }, 'Harness'),
-          dev ? h('span', { class: ['badge', dev.online ? 'ok' : 'muted'] }, dev.online ? 'Online' : 'Offline') : null,
+          signIn && signIn.tone !== 'ok'
+            ? h('span', { class: ['badge', signIn.tone] }, signIn.label)
+            : (dev || devId === 'hub')
+              ? h('span', { class: ['badge', devOnline ? 'ok' : 'muted'] }, devOnline ? 'Online' : 'Offline')
+              : null,
         );
         const rows = [];
         if (expanded) {

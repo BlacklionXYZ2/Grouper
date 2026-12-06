@@ -859,6 +859,13 @@ async fn revoke_device(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id)
             "that is the token making this request; revoke it from another admin client or the hub's CLI",
         );
     }
+    let active_hub_id = hub.db.hub_device_id();
+    if id == "hub" || id == active_hub_id {
+        return err(
+            StatusCode::CONFLICT,
+            "cannot remove the active hub device; swap the hub to another computer first",
+        );
+    }
     if let Err(e) = hub.db.revoke_device(&id) {
         return err(StatusCode::NOT_FOUND, e);
     }

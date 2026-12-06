@@ -226,19 +226,40 @@ struct ModelsListView: View {
 
     private struct ProviderGroup: Identifiable {
         let id: String
-        let models: [ModelEntry]
+        let rows: [ModelRowItem]
+    }
+
+    private enum ModelRowItem: Identifiable {
+        case single(ModelEntry)
+        case antigravityGroup(id: String, displayName: String, baseModel: String, rep: ModelEntry, efforts: [String], allIds: [String])
+
+        var id: String {
+            switch self {
+            case .single(let entry): return entry.id
+            case .antigravityGroup(let id, _, _, _, _, _): return id
+            }
+        }
+
+        func matches(_ highlightedId: String?) -> Bool {
+            guard let highlightedId else { return false }
+            switch self {
+            case .single(let entry): return entry.id == highlightedId
+            case .antigravityGroup(_, _, _, _, _, let allIds): return allIds.contains(highlightedId)
+            }
+        }
     }
 
     var body: some View {
-        let groups: [ProviderGroup] = Dictionary(grouping: model.models, by: { $0.providerId })
-            .map { ProviderGroup(id: $0.key, models: $0.value.sorted { $0.id < $1.id }) }
-            .sorted { $0.id < $1.id }
+        let byProvider = Dictionary(grouping: model.models, by: { $0.providerId })
+        let groups: [ProviderGroup] = byProvider.keys.sorted().map { pid in
+            ProviderGroup(id: pid, rows: collapsedRows(for: byProvider[pid] ?? [], providerId: pid))
+        }
         ScrollViewReader { proxy in
             List {
                 ForEach(groups) { group in
-                    Section(header: Text(providerTitle(group.id))) {
-                        ForEach(group.models) { entry in
-                            row(entry).id(entry.id)
+                    Section(header: Text(providerTitle(group.id, models: byProvider[group.id] ?? []))) {
+                        ForEach(group.rows) { item in
+                            row(item).id(item.id)
                         }
                     }
                 }
@@ -294,11 +315,71 @@ struct ModelsListView: View {
 
     private func deviceName(for id: String?) -> String? {
         guard let id, !id.isEmpty else { return nil }
-        return model.devices.first(where: { $0.id == id || $0.name == id })?.name ?? id
+        return model.deviceDisplayName(id)
     }
 
-    private func providerTitle(_ id: String) -> String {
-        guard let provider = model.providers.first(where: { $0.id == id }) else { return id }
+    private func collapsedRows(for entries: [ModelEntry], providerId: String) -> [ModelRowItem] {
+        let provider = model.providers.first(where: { $0.id == providerId })
+        let sorted = entries.sorted { $0.model < $1.model || ($0.model == $1.model && $0.id < $1.id) }
+        var out: [ModelRowItem] = []
+        var agyIndex: [String: Int] = [:]
+        var agyEfforts: [String: Set<String>] = [:]
+        var agyRep: [String: ModelEntry] = [:]
+        var agyIds: [String: [String]] = [:]
+        var agyMeta: [String: (displayName: String, baseModel: String)] = [:]
+
+        for entry in sorted {
+            if let parsed = ModelPickerSheet.parseAntigravityEffort(entry, provider: provider) {
+                let key = parsed.baseModel
+                if agyIndex[key] == nil {
+                    agyIndex[key] = out.count
+                    agyMeta[key] = (parsed.displayName, parsed.baseModel)
+                    agyEfforts[key] = []
+                    agyRep[key] = entry
+                    agyIds[key] = []
+                    out.append(.antigravityGroup(id: "agy:\(providerId):\(key)", displayName: parsed.displayName, baseModel: parsed.baseModel, rep: entry, efforts: [], allIds: []))
+                }
+                agyEfforts[key, default: []].insert(parsed.effort)
+                agyIds[key, default: []].append(entry.id)
+                if parsed.effort == "medium" { agyRep[key] = entry }
+            } else {
+                out.append(.single(entry))
+            }
+        }
+        for (key, idx) in agyIndex {
+            if let meta = agyMeta[key], let rep = agyRep[key] {
+                let ordered = ModelPickerSheet.effortOrder.filter { agyEfforts[key]?.contains($0) == true }
+                out[idx] = .antigravityGroup(
+                    id: "agy:\(providerId):\(key)",
+                    displayName: meta.displayName,
+                    baseModel: meta.baseModel,
+                    rep: rep,
+                    efforts: ordered,
+                    allIds: agyIds[key] ?? [rep.id]
+                )
+            }
+        }
+        return out
+    }
+
+    private func providerTitle(_ id: String, models: [ModelEntry]) -> String {
+        let provider = model.providers.first(where: { $0.id == id })
+        let isHarness = provider?.kind == "harness" || (models.first.map { ModelPickerSheet.isHarnessModel($0, provider: provider) } ?? false)
+        if isHarness {
+            let cliName = models.first.map { ModelPickerSheet.harnessCliName($0, provider: provider) } ?? id
+            var parts = [cliName, "Subscription"]
+            let devId = provider?.viaDevice ?? models.first?.deviceId ?? (id.split(separator: "@", maxSplits: 1).dropFirst().first.map(String.init))
+            if let dev = deviceName(for: devId) {
+                parts.append("on \(dev)")
+            }
+            if let signIn = ModelPickerSheet.harnessSignIn(provider), !signIn.signedIn {
+                parts.append(signIn.label)
+            } else if let devId, !devId.isEmpty, devId == "hub" || model.findDevice(devId) != nil {
+                parts.append(model.isDeviceOnline(devId) ? "Online" : "Offline")
+            }
+            return parts.joined(separator: " · ")
+        }
+        guard let provider else { return id }
         var parts = [id, provider.kind, provider.hasKey ? "key set" : "no key"]
         if let dev = deviceName(for: provider.viaDevice) {
             parts.append("on \(dev)")
@@ -306,25 +387,51 @@ struct ModelsListView: View {
         return parts.joined(separator: " · ")
     }
 
-    private func subtitle(for entry: ModelEntry) -> String {
-        var sub = entry.roles.isEmpty ? entry.model : "\(entry.model) · \(entry.roles.joined(separator: ", "))"
-        if let dev = deviceName(for: entry.deviceId) {
-            sub += " · on \(dev)"
+    private func subtitle(for entry: ModelEntry, baseModel: String? = nil, efforts: [String] = []) -> String {
+        var parts: [String] = []
+        let shownModel = baseModel ?? entry.model
+        parts.append(shownModel)
+        if !efforts.isEmpty {
+            let labels = efforts.map { ModelPickerSheet.effortLabel($0) }.joined(separator: " / ")
+            parts.append("Efforts: \(labels)")
         }
-        return sub
+        if !entry.roles.isEmpty {
+            parts.append(entry.roles.joined(separator: ", "))
+        }
+        if let dev = deviceName(for: entry.deviceId) {
+            parts.append("on \(dev)")
+        }
+        return parts.joined(separator: " · ")
     }
 
-    private func row(_ entry: ModelEntry) -> some View {
-        HStack(spacing: 8) {
-            FamilyMark(family: ModelFamily.of(entry))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(entry.id).font(.body.monospaced())
-                Text(subtitle(for: entry))
-                    .font(.caption).foregroundStyle(Theme.text2)
+    @ViewBuilder private func row(_ item: ModelRowItem) -> some View {
+        switch item {
+        case .single(let entry):
+            let provider = model.providers.first(where: { $0.id == entry.providerId })
+            let title = ModelPickerSheet.cleanDisplayName(for: entry, provider: provider)
+            HStack(spacing: 8) {
+                FamilyMark(family: ModelFamily.of(entry))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.body.weight(.semibold))
+                    Text(subtitle(for: entry))
+                        .font(.caption).foregroundStyle(Theme.text2)
+                }
+                Spacer()
             }
-            Spacer()
+            .padding(.vertical, 2)
+            .listRowBackground(entry.id == highlighted ? Theme.surfaceSelect : nil)
+        case .antigravityGroup(_, let displayName, let baseModel, let rep, let efforts, _):
+            HStack(spacing: 8) {
+                FamilyMark(family: ModelFamily.of(rep))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(displayName).font(.body.weight(.semibold))
+                    Text(subtitle(for: rep, baseModel: baseModel, efforts: efforts))
+                        .font(.caption).foregroundStyle(Theme.text2)
+                }
+                Spacer()
+            }
+            .padding(.vertical, 2)
+            .listRowBackground(item.matches(highlighted) ? Theme.surfaceSelect : nil)
         }
-        .padding(.vertical, 2)
-        .listRowBackground(entry.id == highlighted ? Theme.surfaceSelect : nil)
     }
 }

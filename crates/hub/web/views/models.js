@@ -4,13 +4,13 @@
 
 import { h, icon, setChildren, keepFocus } from '../lib/dom.js';
 import { get, post, put, del, qs, enc, describe, isAbort } from '../lib/api.js';
-import { store, isAdmin, deviceName, findDevice } from '../lib/store.js';
+import { store, isAdmin, deviceName, deviceOnline, findDevice } from '../lib/store.js';
 import { loadModels } from '../lib/live.js';
 import { bar, sheet, confirmAction, toast, toastError, skeleton, errorBanner, guardWrites } from '../lib/ui.js';
 import { num, usd, pct, duration, ago, plural } from '../lib/format.js';
 import { familyKey, familyMark } from '../lib/family.js';
 import { keySwatch } from './key-color.js';
-import { isLocalModel, isHarnessModel, harnessDeviceId, harnessCliName, harnessSignInInfo, modelBadge, price } from './model-picker.js';
+import { isLocalModel, isHarnessModel, harnessDeviceId, harnessCliName, harnessSignInInfo, parseAntigravityEffort, modelBadge, price } from './model-picker.js';
 
 const CONSTRAINTS = ['local', 'remote', 'free', 'paid'];
 const PREFERS = ['cheapest', 'local', 'free'];
@@ -246,6 +246,8 @@ export function renderModels(container, { id: targetId = null } = {}) {
     const cliName = harness ? harnessCliName(m, provider) : '';
     const devId = harness ? harnessDeviceId(m, provider) : '';
     const signIn = harness ? harnessSignInInfo(provider) : null;
+    const titleText = harness ? (m._groupDisplayName || m.display_name || m.model) : m.id;
+    const modelLine = harness ? `${cliName} · ${m._baseModel || m.model}` : `${m.provider_id} / ${m.model}`;
     return h(
       'li',
       { class: 'list-row model-row', dataset: { modelId: m.id } },
@@ -256,20 +258,20 @@ export function renderModels(container, { id: targetId = null } = {}) {
         h(
           'div',
           { class: 'grow' },
-          h('div', { class: 'model-row-head' }, h('div', { class: 'row-title' }, m.id), badge),
+          h('div', { class: 'model-row-head' }, h('div', { class: 'row-title' }, titleText), badge),
           h(
             'div',
             { class: 'row-sub model-row-sub' },
             harness
               ? [
-                  h('span', { class: 'mono' }, `${cliName} · ${m.model}`),
+                  h('span', { class: 'mono' }, modelLine),
                   h('span', null, `${cliName} on ${devId ? deviceName(devId) : 'unknown device'}`),
-                  h('span', null, 'Subscription'),
+                  h('span', null, m._effortsLabel ? `Efforts: ${m._effortsLabel}` : 'Subscription'),
                   h('span', null, m.can_orchestrate ? 'Orchestrates via MCP' : 'Standard chats and threads only'),
                   signIn ? h('span', { class: ['badge', signIn.tone] }, signIn.label) : null,
                 ]
               : [
-                  h('span', { class: 'mono' }, `${m.provider_id} / ${m.model}`),
+                  h('span', { class: 'mono' }, modelLine),
                   priceText ? h('span', null, priceText) : null,
                 ],
           ),
@@ -319,6 +321,48 @@ export function renderModels(container, { id: targetId = null } = {}) {
     );
   }
 
+  function collapseHarnessModels(models) {
+    const effortOrder = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+    const effortLabels = { minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'XHigh', max: 'Max' };
+    const out = [];
+    const agyGroups = new Map();
+    for (const m of models) {
+      const provider = providersById.get(m.provider_id) || null;
+      const parsed = parseAntigravityEffort(m, provider);
+      if (parsed) {
+        const key = `${m.provider_id}:${parsed.baseModel}`;
+        let g = agyGroups.get(key);
+        if (!g) {
+          g = {
+            ...m,
+            _groupDisplayName: parsed.displayName,
+            _baseModel: parsed.baseModel,
+            _efforts: new Map(),
+          };
+          agyGroups.set(key, g);
+          out.push(g);
+        }
+        g._efforts.set(parsed.effort, m);
+        if (parsed.effort === 'medium') {
+          Object.assign(g, m, {
+            _groupDisplayName: parsed.displayName,
+            _baseModel: parsed.baseModel,
+            _efforts: g._efforts,
+          });
+        }
+      } else {
+        out.push(m);
+      }
+    }
+    for (const item of out) {
+      if (item._efforts) {
+        const list = effortOrder.filter((e) => item._efforts.has(e)).map((e) => effortLabels[e] || e);
+        item._effortsLabel = list.join(' / ');
+      }
+    }
+    return out;
+  }
+
   function harnessWideRow(m) {
     const famKey = familyKey(m);
     const provider = providersById.get(m.provider_id) || null;
@@ -326,16 +370,24 @@ export function renderModels(container, { id: targetId = null } = {}) {
     const signIn = harnessSignInInfo(provider);
     const ver = typeof provider?.options?.version === 'string' ? provider.options.version.trim() : '';
     const canOrch = Boolean(m.can_orchestrate);
+    const title = m._groupDisplayName || m.display_name || m.model;
+    const modelLine = `${cliName} · ${m._baseModel || m.model}`;
     return h(
       'tr',
       { class: 'model-row', dataset: { modelId: m.id } },
       h(
         'td',
         { class: 'wrap' },
-        h('div', { class: ['model-id-cell', 'has-fam', `fam-${famKey}`] }, familyMark(famKey), h('strong', null, m.id)),
+        h('div', { class: ['model-id-cell', 'has-fam', `fam-${famKey}`] }, familyMark(famKey), h('strong', null, title)),
         m.use_cases ? h('div', { class: 'row-sub model-use-cases' }, m.use_cases) : null,
       ),
-      h('td', { class: 'mono' }, `${cliName} · ${m.model}`, ver ? h('div', { class: 'hint' }, `v${ver}`) : null),
+      h(
+        'td',
+        { class: 'mono' },
+        modelLine,
+        m._effortsLabel ? h('div', { class: 'hint' }, `Efforts: ${m._effortsLabel}`) : null,
+        ver ? h('div', { class: 'hint' }, `v${ver}`) : null,
+      ),
       h('td', null, m.roles.length ? m.roles.join(', ') : '—'),
       h('td', null, h('span', { class: ['badge', canOrch ? 'accent' : 'muted'] }, canOrch ? 'Orchestrates via MCP' : 'Standard & threads')),
       h('td', null, signIn ? h('span', { class: ['badge', signIn.tone] }, signIn.label) : h('span', { class: 'hint' }, '—')),
@@ -347,6 +399,8 @@ export function renderModels(container, { id: targetId = null } = {}) {
 
   function harnessDeviceSection(group, narrow, collapsed) {
     const dev = group.deviceId ? findDevice(group.deviceId) : null;
+    const devOnline = group.deviceId ? deviceOnline(group.deviceId) : false;
+    const displayModels = collapseHarnessModels(group.models);
     const summaryId = `provider-summary-${group.key}`;
     const summary = h(
       'summary',
@@ -360,20 +414,22 @@ export function renderModels(container, { id: targetId = null } = {}) {
           'span',
           { class: 'provider-meta' },
           h('span', { class: 'badge accent' }, 'Harness'),
-          dev ? h('span', { class: ['badge', dev.online ? 'ok' : 'muted'] }, dev.online ? 'Online' : 'Offline') : null,
+          (dev || group.deviceId === 'hub')
+            ? h('span', { class: ['badge', devOnline ? 'ok' : 'muted'] }, devOnline ? 'Online' : 'Offline')
+            : null,
           group.providers.map((p) => {
             const signIn = harnessSignInInfo(p);
             if (!signIn) return null;
             return h('span', { class: ['badge', signIn.tone] }, `${harnessCliName(null, p)}: ${signIn.label.toLowerCase()}`);
           }),
-          h('span', { class: 'badge muted' }, plural(group.models.length, 'model')),
+          h('span', { class: 'badge muted' }, plural(displayModels.length, 'model')),
         ),
       ),
     );
-    const body = !group.models.length
+    const body = !displayModels.length
       ? h('p', { class: 'hint card-pad' }, 'No active harness models on this device.')
       : narrow
-        ? h('ul', { class: 'list' }, group.models.map(narrowCard))
+        ? h('ul', { class: 'list' }, displayModels.map(narrowCard))
         : h(
             'div',
             { class: 'table-wrap', tabindex: '0', role: 'region', 'aria-label': `${group.title} harnesses` },
@@ -386,12 +442,12 @@ export function renderModels(container, { id: targetId = null } = {}) {
                 h(
                   'tr',
                   null,
-                  ['Id', 'CLI / model', 'Roles', 'Mode', 'Sign-in', 'Context', 'Billing', admin ? 'Actions' : ''].map((t, i) =>
+                  ['Model', 'CLI / model', 'Roles', 'Mode', 'Sign-in', 'Context', 'Billing', admin ? 'Actions' : ''].map((t, i) =>
                     h('th', { class: i === 5 ? 'num' : null, scope: 'col' }, t),
                   ),
                 ),
               ),
-              h('tbody', null, group.models.map(harnessWideRow)),
+              h('tbody', null, displayModels.map(harnessWideRow)),
             ),
           );
     const details = h('details', { class: 'provider-group' }, summary, h('div', { class: 'provider-body' }, body));

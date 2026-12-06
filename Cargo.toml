@@ -6,7 +6,7 @@ exclude = ["apps/desktop", "apps/desktop/src-tauri"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-license = "MIT"
+license = "UNLICENSED"
 
 [workspace.dependencies]
 core-protocol = { path = "crates/core-protocol" }

@@ -13,6 +13,8 @@ struct ModelPickerSheet: View {
     let role: String
     /// The chosen registry id; nil means the default.
     let current: String?
+    /// Current effort level for Antigravity variant selection.
+    var currentEffort: String = "medium"
     let onPick: (String?) -> Void
     @State private var query = ""
     /// The owner's expand/collapse choice per provider, one "+id" or "-id" per line.
@@ -50,12 +52,12 @@ struct ModelPickerSheet: View {
                     ForEach(section.groups) { group in
                         let collapsible = isCollapsible(section: section, group: group)
                         let expanded = !collapsible || filtering || isExpanded(group)
-                        let capped = expanded && !filtering && collapsible && group.models.count > Self.showFirst && !showAll.contains(group.providerId)
+                        let capped = expanded && !filtering && collapsible && group.items.count > Self.showFirst && !showAll.contains(group.providerId)
                         Section {
                             if expanded {
-                                ForEach(capped ? Array(group.models.prefix(Self.showFirst)) : group.models) { entry in modelRow(entry) }
+                                ForEach(capped ? Array(group.items.prefix(Self.showFirst)) : group.items) { item in pickerRow(item) }
                                 if capped {
-                                    Button("Show all \(group.models.count)") { showAll.insert(group.providerId) }
+                                    Button("Show all \(group.items.count)") { showAll.insert(group.providerId) }
                                         .buttonStyle(.plain)
                                         .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(Theme.text2)
@@ -109,8 +111,17 @@ struct ModelPickerSheet: View {
     #endif
 
     private var currentLine: String {
-        if let current { return "Current: \(current)" }
-        if let fallback = roleDefault { return "Current: Default model (uses \(fallback.id))" }
+        if let current {
+            if let entry = model.modelEntry(current) {
+                let provider = model.providers.first { $0.id == entry.providerId }
+                return "Current: \(Self.cleanDisplayName(for: entry, provider: provider))"
+            }
+            return "Current: \(current)"
+        }
+        if let fallback = roleDefault {
+            let provider = model.providers.first { $0.id == fallback.providerId }
+            return "Current: Default model (uses \(Self.cleanDisplayName(for: fallback, provider: provider)))"
+        }
         return "Current: Default model"
     }
 
@@ -122,7 +133,10 @@ struct ModelPickerSheet: View {
                 Image(systemName: "sparkles").frame(minWidth: 22)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Default model").font(.body.weight(.semibold)).foregroundStyle(.primary)
-                    Text(roleDefault.map { "The \(role) default, now \($0.id)" } ?? "The hub's \(role) default")
+                    Text(roleDefault.map { entry in
+                        let provider = model.providers.first { $0.id == entry.providerId }
+                        return "The \(role) default, now \(Self.cleanDisplayName(for: entry, provider: provider))"
+                    } ?? "The hub's \(role) default")
                         .font(.caption).foregroundStyle(Theme.text2)
                 }
                 Spacer(minLength: 8)
@@ -153,9 +167,9 @@ struct ModelPickerSheet: View {
     private func isExpanded(_ group: PickerGroup) -> Bool {
         let stored = storedPrefs()[group.providerId]
         if touched.contains(group.providerId) { return stored ?? true }
-        if let current, group.models.contains(where: { $0.id == current }) { return true }
+        if let current, group.items.contains(where: { $0.contains(modelId: current) }) { return true }
         if let stored { return stored }
-        return group.models.count <= Self.collapseAbove
+        return group.items.count <= Self.collapseAbove
     }
 
     private func toggle(_ group: PickerGroup) {
@@ -173,11 +187,12 @@ struct ModelPickerSheet: View {
             }
             if group.isHarnessGroup {
                 let devName = group.deviceId.map { model.deviceDisplayName($0) } ?? "Unknown device"
-                let devOnline = group.deviceId.flatMap { id in model.devices.first(where: { $0.id == id })?.online }
+                let devKnown = group.deviceId.map { $0 == "hub" || model.findDevice($0) != nil } ?? false
+                let devOnline = group.deviceId.map { model.isDeviceOnline($0) } ?? false
                 HStack(spacing: 6) {
                     Text(devName).font(.subheadline.weight(.semibold))
                     TagBadge(text: "Harness", tint: Theme.accent, fill: Theme.accentSoft)
-                    if let devOnline {
+                    if devKnown {
                         TagBadge(
                             text: devOnline ? "Online" : "Offline",
                             tint: devOnline ? Theme.ok : Theme.text2,
@@ -211,7 +226,7 @@ struct ModelPickerSheet: View {
     /// Provider name (uppercase mono, with the model count), then its badges.
     @ViewBuilder private func providerHeaderLabel(_ group: PickerGroup) -> some View {
         let name = group.providerId.isEmpty ? "Unknown provider" : group.providerId
-        Text("\(name.uppercased()) · \(group.models.count)")
+        Text("\(name.uppercased()) · \(group.items.count)")
             .font(.caption.monospaced().weight(.semibold))
             .foregroundStyle(Theme.text2)
         if let provider = group.provider {
@@ -236,6 +251,15 @@ struct ModelPickerSheet: View {
         }
     }
 
+    @ViewBuilder private func pickerRow(_ item: PickerItem) -> some View {
+        switch item {
+        case .single(let entry):
+            modelRow(entry)
+        case .antigravityGroup(_, _, let displayName, let provider, let variants):
+            antigravityGroupRow(displayName: displayName, provider: provider, variants: variants)
+        }
+    }
+
     @ViewBuilder private func modelRow(_ entry: ModelEntry) -> some View {
         let family = ModelFamily.of(entry)
         let selected = entry.id == current
@@ -253,7 +277,7 @@ struct ModelPickerSheet: View {
                 FamilyMark(family: family).padding(.top, 2)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
-                        Text(entry.id).font(.body.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
+                        Text(entry.displayName ?? entry.id).font(.body.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
                         priceBadge(entry)
                         if entry.local { TagBadge(text: "Local", tint: Theme.ok, fill: Theme.okSoft) }
                     }
@@ -274,19 +298,72 @@ struct ModelPickerSheet: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
+    private func antigravityGroupRow(displayName: String, provider: ProviderInfo?, variants: [String: ModelEntry]) -> some View {
+        let rep = Self.pickVariant(from: variants, preferredEffort: currentEffort) ?? variants.values.first!
+        let family = ModelFamily.of(rep)
+        let cliName = Self.harnessCliName(rep, provider: provider)
+        let devId = Self.harnessDeviceId(rep, provider: provider)
+        let devName = devId.isEmpty ? "unknown device" : model.deviceDisplayName(devId)
+        let devKnown = !devId.isEmpty && (devId == "hub" || model.findDevice(devId) != nil)
+        let devOnline = !devId.isEmpty && model.isDeviceOnline(devId)
+        let canOrch = variants.values.contains { $0.canOrchestrate }
+        let isDisabled = role == "orchestrator" && !canOrch
+        let selected = current.map { id in variants.values.contains { $0.id == id } } ?? false
+        let place = devKnown ? "\(cliName) on \(devName) · \(devOnline ? "online" : "offline")" : "\(cliName) on \(devName)"
+        let effortsList = Self.effortOrder.filter { variants[$0] != nil }.map { Self.effortLabel($0) }.joined(separator: " / ")
+        var metaParts: [String] = ["Subscription"]
+        if !effortsList.isEmpty { metaParts.append("Efforts: \(effortsList)") }
+        if role == "orchestrator" {
+            metaParts.append(canOrch ? "Orchestrates via MCP" : "Standard chats and threads only")
+        }
+        if rep.contextWindow > 0 {
+            metaParts.append("\(rep.contextWindow.formatted(.number.notation(.compactName))) context")
+        }
+        return Button { pick(rep.id) } label: {
+            HStack(alignment: .top, spacing: 10) {
+                FamilyMark(family: family).padding(.top, 2)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(displayName)
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(isDisabled ? Theme.text3 : .primary)
+                            .lineLimit(1)
+                        TagBadge(text: "Harness", tint: Theme.accent, fill: Theme.accentSoft)
+                    }
+                    Text(place).font(.caption).foregroundStyle(Theme.text2).lineLimit(1)
+                    Text(metaParts.joined(separator: " · ")).font(.caption).foregroundStyle(Theme.text2)
+                }
+                Spacer(minLength: 8)
+                if selected { Image(systemName: "checkmark").foregroundStyle(Theme.accent).accessibilityHidden(true) }
+            }
+            .padding(.leading, 6)
+            .background(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 2).fill(family.solidColor).frame(width: 4)
+            }
+            .opacity(isDisabled ? 0.58 : 1)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
     private func harnessRow(_ entry: ModelEntry, provider: ProviderInfo?, family: ModelFamily, selected: Bool) -> some View {
         let cliName = Self.harnessCliName(entry, provider: provider)
         let devId = Self.harnessDeviceId(entry, provider: provider)
         let devName = devId.isEmpty ? "unknown device" : model.deviceDisplayName(devId)
-        let devOnline = devId.isEmpty ? nil : model.devices.first(where: { $0.id == devId })?.online
+        let devKnown = !devId.isEmpty && (devId == "hub" || model.findDevice(devId) != nil)
+        let devOnline = !devId.isEmpty && model.isDeviceOnline(devId)
         let isDisabled = role == "orchestrator" && !entry.canOrchestrate
-        let place = devOnline.map { "\(cliName) on \(devName) · \($0 ? "online" : "offline")" } ?? "\(cliName) on \(devName)"
+        let place = devKnown ? "\(cliName) on \(devName) · \(devOnline ? "online" : "offline")" : "\(cliName) on \(devName)"
+        let title = Self.cleanDisplayName(for: entry, provider: provider)
         return Button { pick(entry.id) } label: {
             HStack(alignment: .top, spacing: 10) {
                 FamilyMark(family: family).padding(.top, 2)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
-                        Text("\(cliName) · \(entry.model)")
+                        Text("\(cliName) · \(title)")
                             .font(.body.weight(.semibold))
                             .foregroundStyle(isDisabled ? Theme.text3 : .primary)
                             .lineLimit(1)
@@ -328,13 +405,32 @@ struct ModelPickerSheet: View {
 
     // MARK: - Grouping and search (the web picker's rules)
 
+    enum PickerItem: Identifiable {
+        case single(ModelEntry)
+        case antigravityGroup(id: String, baseModel: String, displayName: String, provider: ProviderInfo?, variants: [String: ModelEntry])
+
+        var id: String {
+            switch self {
+            case .single(let entry): return entry.id
+            case .antigravityGroup(let id, _, _, _, _): return id
+            }
+        }
+
+        func contains(modelId: String) -> Bool {
+            switch self {
+            case .single(let entry): return entry.id == modelId
+            case .antigravityGroup(_, _, _, _, let variants): return variants.values.contains { $0.id == modelId }
+            }
+        }
+    }
+
     struct PickerGroup: Identifiable {
         let id: String
         let providerId: String
         let provider: ProviderInfo?
         let deviceId: String?
         let isHarnessGroup: Bool
-        let models: [ModelEntry]
+        let items: [PickerItem]
         let isFirst: Bool
     }
 
@@ -355,8 +451,113 @@ struct ModelPickerSheet: View {
         "cursor": "Cursor",
     ]
 
+    static let effortOrder = ["minimal", "low", "medium", "high", "xhigh", "max"]
+    private static let effortLabels: [String: String] = [
+        "minimal": "Minimal",
+        "low": "Low",
+        "medium": "Medium",
+        "high": "High",
+        "xhigh": "XHigh",
+        "max": "Max",
+    ]
+
+    static func effortLabel(_ effort: String) -> String {
+        effortLabels[effort.lowercased()] ?? effort
+    }
+
     static func isHarnessModel(_ entry: ModelEntry, provider: ProviderInfo?) -> Bool {
         entry.isHarness || provider?.kind == "harness"
+    }
+
+    static func isClaudeCodeHarness(_ entry: ModelEntry, provider: ProviderInfo?) -> Bool {
+        guard isHarnessModel(entry, provider: provider) else { return false }
+        if case .object(let opts)? = provider?.options,
+           case .string(let slug) = opts["harness"],
+           slug.lowercased() == "claude-code" {
+            return true
+        }
+        return entry.providerId.lowercased().hasPrefix("claude-code@")
+    }
+
+    static func harnessSignIn(_ provider: ProviderInfo?) -> (signedIn: Bool, label: String, isWarn: Bool)? {
+        guard case .object(let opts)? = provider?.options else { return nil }
+        if case .bool(let installed) = opts["installed"], !installed {
+            return (false, "Not installed", false)
+        }
+        if case .string(let signIn) = opts["sign_in"] {
+            switch signIn {
+            case "expired": return (false, "Expired", true)
+            case "signed_in": return (true, "Signed in", false)
+            case "not_signed_in": return (false, "Not signed in", false)
+            default: break
+            }
+        }
+        if case .bool(let signedIn) = opts["signed_in"] {
+            return signedIn ? (true, "Signed in", false) : (false, "Not signed in", false)
+        }
+        return nil
+    }
+
+    static func parseAntigravityEffort(_ entry: ModelEntry, provider: ProviderInfo?) -> (baseModel: String, effort: String, displayName: String)? {
+        guard isHarnessModel(entry, provider: provider) else { return nil }
+        let isAgy: Bool = {
+            if case .object(let opts)? = provider?.options,
+               case .string(let slug) = opts["harness"],
+               slug.lowercased() == "antigravity" {
+                return true
+            }
+            return entry.providerId.lowercased().hasPrefix("antigravity@")
+        }()
+        guard isAgy else { return nil }
+        let modelId = entry.model.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let range = modelId.range(of: "-(minimal|low|medium|high|xhigh|max)$", options: [.regularExpression, .caseInsensitive]) else {
+            return nil
+        }
+        let baseModel = String(modelId[..<range.lowerBound])
+        let effort = String(modelId[modelId.index(after: range.lowerBound)...]).lowercased()
+        let rawDisplay = (entry.displayName ?? baseModel).trimmingCharacters(in: .whitespacesAndNewlines)
+        let strippedDisplay: String
+        if let dispRange = rawDisplay.range(of: "\\s*\\((Minimal|Low|Medium|High|XHigh|Max)\\)\\s*$", options: [.regularExpression, .caseInsensitive]) {
+            strippedDisplay = String(rawDisplay[..<dispRange.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            strippedDisplay = rawDisplay
+        }
+        let displayName = strippedDisplay.isEmpty ? baseModel : strippedDisplay
+        return (baseModel, effort, displayName)
+    }
+
+    static func antigravityVariants(for modelId: String, in models: [ModelEntry]) -> (baseModel: String, displayName: String, currentEffort: String, variants: [String: ModelEntry])? {
+        guard let entry = models.first(where: { $0.id == modelId }),
+              let parsed = parseAntigravityEffort(entry, provider: nil) else { return nil }
+        var variants: [String: ModelEntry] = [:]
+        for candidate in models where candidate.providerId == entry.providerId {
+            if let p = parseAntigravityEffort(candidate, provider: nil), p.baseModel == parsed.baseModel {
+                variants[p.effort] = candidate
+            }
+        }
+        return (parsed.baseModel, parsed.displayName, parsed.effort, variants)
+    }
+
+    static func cleanDisplayName(for entry: ModelEntry, provider: ProviderInfo?) -> String {
+        if let parsed = parseAntigravityEffort(entry, provider: provider) {
+            return parsed.displayName
+        }
+        if let name = entry.displayName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+            return name
+        }
+        if isHarnessModel(entry, provider: provider) {
+            return entry.model
+        }
+        return entry.id
+    }
+
+    static func pickVariant(from variants: [String: ModelEntry], preferredEffort: String) -> ModelEntry? {
+        let pref = preferredEffort.lowercased()
+        if let match = variants[pref] { return match }
+        for fallback in ["medium", "high", "low", "xhigh", "max", "minimal"] {
+            if let match = variants[fallback] { return match }
+        }
+        return variants.values.first
     }
 
     static func harnessDeviceId(_ entry: ModelEntry, provider: ProviderInfo?) -> String {
@@ -424,17 +625,27 @@ struct ModelPickerSheet: View {
     static func sections(models: [ModelEntry], providers: [ProviderInfo], devices: [DeviceInfo] = [], role: String,
                          words: [String], familyOf: (ModelEntry) -> ModelFamily) -> [PickerSection] {
         let byId = Dictionary(providers.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let devicesById = Dictionary(devices.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        func findDevice(_ id: String) -> DeviceInfo? {
+            devices.first { $0.id == id || $0.aliases.contains(id) }
+        }
+        func devDisplayName(_ id: String) -> String {
+            if id == "hub" { return "Hub" }
+            return findDevice(id)?.name ?? id
+        }
         let shown = models.filter { entry in
-            guard !words.isEmpty else { return true }
             let provider = byId[entry.providerId]
             let isHarness = isHarnessModel(entry, provider: provider)
+            if isHarness, let signIn = harnessSignIn(provider), !signIn.signedIn {
+                return false
+            }
+            guard !words.isEmpty else { return true }
             let family = familyOf(entry)
             let familyWords: String = family == .unknown ? "" : "\(family.label) \(family.maker)"
             let kind: String = provider?.kind ?? ""
             let devId = isHarness ? harnessDeviceId(entry, provider: provider) : (provider?.viaDevice ?? "")
-            let dev = devId.isEmpty ? nil : devicesById[devId]
-            let devName = dev?.name ?? devId
+            let dev = devId.isEmpty ? nil : findDevice(devId)
+            let devOnlineStr = devId == "hub" ? "online" : (dev.map { $0.online ? "online" : "offline" } ?? "")
+            let devName = devId.isEmpty ? "" : devDisplayName(devId)
             let parts: [String] = [
                 entry.id,
                 entry.model,
@@ -443,7 +654,7 @@ struct ModelPickerSheet: View {
                 kind,
                 isHarness ? "\(harnessCliName(entry, provider: provider)) harness subscription" : "",
                 (isHarness && entry.canOrchestrate) ? "orchestrates mcp" : "",
-                dev.map { $0.online ? "online" : "offline" } ?? "",
+                devOnlineStr,
                 devName,
                 entry.roles.joined(separator: " "),
                 familyWords,
@@ -468,8 +679,8 @@ struct ModelPickerSheet: View {
         if !harnessShown.isEmpty {
             let grouped = Dictionary(grouping: harnessShown) { harnessDeviceId($0, provider: byId[$0.providerId]) }
             let sortedDeviceIds = grouped.keys.sorted { lhs, rhs in
-                let lName = lhs.isEmpty ? "Unknown device" : (devicesById[lhs]?.name ?? lhs)
-                let rName = rhs.isEmpty ? "Unknown device" : (devicesById[rhs]?.name ?? rhs)
+                let lName = lhs.isEmpty ? "Unknown device" : devDisplayName(lhs)
+                let rName = rhs.isEmpty ? "Unknown device" : devDisplayName(rhs)
                 return (lName, lhs) < (rName, rhs)
             }
             let groups = sortedDeviceIds.enumerated().map { index, devId in
@@ -478,19 +689,54 @@ struct ModelPickerSheet: View {
                     let cb = harnessCliName(b, provider: byId[b.providerId])
                     return (ca, a.model, a.id) < (cb, b.model, b.id)
                 }
+                let items = buildHarnessItems(models: sortedModels, byId: byId)
                 return PickerGroup(
                     id: "harnesses:\(devId)",
                     providerId: devId,
                     provider: nil,
                     deviceId: devId.isEmpty ? nil : devId,
                     isHarnessGroup: true,
-                    models: sortedModels,
+                    items: items,
                     isFirst: index == 0
                 )
             }
             result.append(PickerSection(id: "harnesses", title: "Harnesses (subscriptions)", groups: groups))
         }
         return result
+    }
+
+    private static func buildHarnessItems(models: [ModelEntry], byId: [String: ProviderInfo]) -> [PickerItem] {
+        var items: [PickerItem] = []
+        var agyIndexByKey: [String: Int] = [:]
+        var agyVariantsByKey: [String: [String: ModelEntry]] = [:]
+        var agyMetaByKey: [String: (baseModel: String, displayName: String, provider: ProviderInfo?)] = [:]
+        for entry in models {
+            let provider = byId[entry.providerId]
+            if let parsed = parseAntigravityEffort(entry, provider: provider) {
+                let key = "\(entry.providerId):\(parsed.baseModel)"
+                if agyIndexByKey[key] == nil {
+                    agyIndexByKey[key] = items.count
+                    agyMetaByKey[key] = (parsed.baseModel, parsed.displayName, provider)
+                    agyVariantsByKey[key] = [:]
+                    items.append(.antigravityGroup(id: "agy:\(key)", baseModel: parsed.baseModel, displayName: parsed.displayName, provider: provider, variants: [:]))
+                }
+                agyVariantsByKey[key, default: [:]][parsed.effort] = entry
+            } else {
+                items.append(.single(entry))
+            }
+        }
+        for (key, idx) in agyIndexByKey {
+            if let meta = agyMetaByKey[key], let variants = agyVariantsByKey[key] {
+                items[idx] = .antigravityGroup(
+                    id: "agy:\(key)",
+                    baseModel: meta.baseModel,
+                    displayName: meta.displayName,
+                    provider: meta.provider,
+                    variants: variants
+                )
+            }
+        }
+        return items
     }
 
     private static func section(id: String, title: String, models: [ModelEntry], byId: [String: ProviderInfo]) -> PickerSection {
@@ -502,7 +748,7 @@ struct ModelPickerSheet: View {
                 provider: byId[providerId],
                 deviceId: nil,
                 isHarnessGroup: false,
-                models: (grouped[providerId] ?? []).sorted { $0.id < $1.id },
+                items: (grouped[providerId] ?? []).sorted { $0.id < $1.id }.map { .single($0) },
                 isFirst: index == 0
             )
         }

@@ -133,7 +133,7 @@ struct ChatView: View {
     @ViewBuilder private func sheetContent(_ item: ChatSheet) -> some View {
         switch item {
         case .modelPicker:
-            ModelPickerSheet(role: chatRole, current: currentModelId) { chooseModel($0) }
+            ModelPickerSheet(role: chatRole, current: currentModelId, currentEffort: currentEffort) { chooseModel($0) }
         case .threads(let conversationId):
             ThreadsPanel(conversationId: conversationId) { showThreads = false }
         case .thread(let id):
@@ -320,7 +320,12 @@ struct ChatView: View {
         GlassSurface {
             #if os(iOS)
             VStack(alignment: .leading, spacing: 2) {
-                if composerFocused || !message.isEmpty { modelChip }
+                if composerFocused || !message.isEmpty {
+                    HStack(spacing: 6) {
+                        modelChip
+                        if showEffortControl { effortChip }
+                    }
+                }
                 HStack(alignment: .bottom, spacing: 4) {
                     messageField("Message Grouper…")
                     sendButton
@@ -329,8 +334,9 @@ struct ChatView: View {
             .padding(.leading, 12).padding(.trailing, 4).padding(.vertical, 2)
             #else
             VStack(alignment: .leading, spacing: 0) {
-                HStack {
+                HStack(spacing: 6) {
                     modelChip
+                    if showEffortControl { effortChip }
                     Spacer()
                     sendButton
                 }
@@ -354,6 +360,55 @@ struct ChatView: View {
             .frame(minHeight: 44)
     }
 
+    private var effectiveModelEntry: ModelEntry? {
+        if let id = currentModelId { return model.modelEntry(id) }
+        return model.models.first { $0.roles.contains(chatRole) }
+    }
+
+    private var currentModelDisplayName: String {
+        guard let id = currentModelId else { return "Default model" }
+        guard let entry = model.modelEntry(id) else { return id }
+        let provider = model.providers.first { $0.id == entry.providerId }
+        return ModelPickerSheet.cleanDisplayName(for: entry, provider: provider)
+    }
+
+    private var currentEffort: String {
+        if let entry = effectiveModelEntry,
+           let agy = ModelPickerSheet.antigravityVariants(for: entry.id, in: model.models) {
+            return agy.currentEffort
+        }
+        if model.selectedConversationId != nil {
+            let raw = (model.selectedConversation?.effort ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return raw.isEmpty ? AppModel.storedDefaultEffort() : raw
+        }
+        return model.newChatEffort
+    }
+
+    private var currentUltracode: Bool {
+        guard let entry = effectiveModelEntry else { return false }
+        let provider = model.providers.first { $0.id == entry.providerId }
+        guard ModelPickerSheet.isClaudeCodeHarness(entry, provider: provider) else { return false }
+        return model.selectedConversationId != nil ? (model.selectedConversation?.ultracode ?? false) : model.newChatUltracode
+    }
+
+    private var availableEfforts: [String] {
+        if let entry = effectiveModelEntry,
+           let agy = ModelPickerSheet.antigravityVariants(for: entry.id, in: model.models) {
+            return ModelPickerSheet.effortOrder.filter { agy.variants[$0] != nil }
+        }
+        return ["low", "medium", "high", "xhigh"]
+    }
+
+    private var isClaudeCodeSelected: Bool {
+        guard let entry = effectiveModelEntry else { return false }
+        let provider = model.providers.first { $0.id == entry.providerId }
+        return ModelPickerSheet.isClaudeCodeHarness(entry, provider: provider)
+    }
+
+    private var showEffortControl: Bool {
+        !model.models.isEmpty && (!availableEfforts.isEmpty || isClaudeCodeSelected)
+    }
+
     /// A covering picker, not a small menu: there are many models.
     private var modelChip: some View {
         Button { showModelPicker = true } label: {
@@ -363,7 +418,7 @@ struct ChatView: View {
                 } else {
                     Image(systemName: "sparkles").foregroundStyle(Theme.brand)
                 }
-                Text(currentModelId ?? "Default model")
+                Text(currentModelDisplayName)
                     .font(Theme.Typeface.chip).foregroundStyle(Theme.text).lineLimit(1)
                 Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(Theme.text3)
             }
@@ -374,8 +429,52 @@ struct ChatView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Choose model")
-        .accessibilityValue(currentModelId ?? "Default model")
-        .help(currentModelId.map { "Model: \($0)" } ?? "Model: default")
+        .accessibilityValue(currentModelDisplayName)
+        .help(currentModelId == nil ? "Model: default" : "Model: \(currentModelDisplayName)")
+    }
+
+    private var effortChip: some View {
+        let effLabel = ModelPickerSheet.effortLabel(currentEffort)
+        let chipText = currentUltracode ? "\(effLabel) · Ultracode" : effLabel
+        return Menu {
+            ForEach(availableEfforts, id: \.self) { effort in
+                Button {
+                    selectEffort(effort)
+                } label: {
+                    if effort == currentEffort {
+                        Label(ModelPickerSheet.effortLabel(effort), systemImage: "checkmark")
+                    } else {
+                        Text(ModelPickerSheet.effortLabel(effort))
+                    }
+                }
+            }
+            if isClaudeCodeSelected {
+                Divider()
+                Button {
+                    toggleUltracode()
+                } label: {
+                    if currentUltracode {
+                        Label("Ultracode", systemImage: "checkmark")
+                    } else {
+                        Text("Ultracode")
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Text(chipText)
+                    .font(Theme.Typeface.chip).foregroundStyle(Theme.text).lineLimit(1)
+                Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(Theme.text3)
+            }
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(Theme.surfaceSelect, in: RoundedRectangle(cornerRadius: Theme.Radius.sm))
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Effort")
+        .accessibilityValue(chipText)
+        .help("Reasoning effort: \(chipText)")
     }
 
     private var sendButton: some View {
@@ -413,10 +512,46 @@ struct ChatView: View {
     }
 
     private func chooseModel(_ modelId: String?) {
+        let pickedEntry = modelId.flatMap { model.modelEntry($0) }
+        let parsedAgy = pickedEntry.flatMap { ModelPickerSheet.parseAntigravityEffort($0, provider: nil) }
+        let nextEffort = parsedAgy?.effort ?? currentEffort
+        let provider = pickedEntry.flatMap { e in model.providers.first { $0.id == e.providerId } }
+        let nextUc = pickedEntry.map { ModelPickerSheet.isClaudeCodeHarness($0, provider: provider) } == true ? currentUltracode : false
         if model.selectedConversationId != nil {
-            Task { await model.setConversationModel(modelId) }
+            Task { await model.setConversationModel(modelId, effort: nextEffort, ultracode: nextUc) }
         } else {
             model.newChatModel = modelId
+            if let parsedAgy { model.newChatEffort = parsedAgy.effort }
+            if !nextUc { model.newChatUltracode = false }
+        }
+    }
+
+    private func selectEffort(_ effort: String) {
+        if let entry = effectiveModelEntry,
+           let agy = ModelPickerSheet.antigravityVariants(for: entry.id, in: model.models),
+           let target = agy.variants[effort] {
+            if model.selectedConversationId != nil {
+                Task { await model.setConversationModel(target.id, effort: effort) }
+            } else {
+                model.newChatModel = target.id
+                model.newChatEffort = effort
+            }
+            return
+        }
+        AppModel.saveDefaultEffort(effort)
+        if model.selectedConversationId != nil {
+            Task { await model.setConversationModel(currentModelId, effort: effort) }
+        } else {
+            model.newChatEffort = effort
+        }
+    }
+
+    private func toggleUltracode() {
+        let next = !currentUltracode
+        if model.selectedConversationId != nil {
+            Task { await model.setConversationModel(currentModelId, ultracode: next) }
+        } else {
+            model.newChatUltracode = next
         }
     }
 
@@ -425,7 +560,9 @@ struct ChatView: View {
         guard !text.isEmpty else { return }
         sending = true
         Task {
-            if await model.send(text, model: model.newChatModel) { message = "" }
+            if await model.send(text, model: model.newChatModel, effort: currentEffort, ultracode: currentUltracode) {
+                message = ""
+            }
             sending = false
         }
     }
@@ -437,7 +574,7 @@ struct ChatView: View {
         lastAnnouncement = Date()
     }
 
-    private func deviceName(_ id: String) -> String { model.devices.first { $0.id == id }?.name ?? id }
+    private func deviceName(_ id: String) -> String { model.deviceDisplayName(id) }
 }
 
 

@@ -6,6 +6,30 @@ public struct ConversationInfo: Codable, Equatable, Identifiable, Sendable {
     public let title: String
     public let created: UInt64
     public let model: String?
+    public let effort: String?
+    public let ultracode: Bool
+
+    public init(id: String, mode: String, title: String, created: UInt64, model: String?,
+                effort: String? = nil, ultracode: Bool = false) {
+        self.id = id
+        self.mode = mode
+        self.title = title
+        self.created = created
+        self.model = model
+        self.effort = effort
+        self.ultracode = ultracode
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        mode = try c.decode(String.self, forKey: .mode)
+        title = try c.decode(String.self, forKey: .title)
+        created = try c.decode(UInt64.self, forKey: .created)
+        model = try c.decodeIfPresent(String.self, forKey: .model)
+        effort = try c.decodeIfPresent(String.self, forKey: .effort)
+        ultracode = try c.decodeIfPresent(Bool.self, forKey: .ultracode) ?? false
+    }
 }
 
 public struct ThreadInfo: Codable, Equatable, Identifiable, Sendable {

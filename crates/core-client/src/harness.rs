@@ -456,6 +456,7 @@ pub(crate) fn cli_version(slug: &str) -> Option<String> {
 
 // ---- Sign-in state checks (presence + expiry only, zero token retention)
 
+#[cfg(target_os = "macos")]
 fn claude_json_has_oauth_account(home: &Path) -> bool {
     let Ok(text) = std::fs::read_to_string(home.join(".claude.json")) else {
         return false;
@@ -463,7 +464,14 @@ fn claude_json_has_oauth_account(home: &Path) -> bool {
     let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) else {
         return false;
     };
-    val.get("oauthAccount").is_some_and(|v| !v.is_null())
+    val.get("oauthAccount").is_some_and(|v| {
+        v.get("accountUuid")
+            .and_then(|s| s.as_str())
+            .is_some_and(|s| !s.trim().is_empty())
+            || v.get("emailAddress")
+                .and_then(|s| s.as_str())
+                .is_some_and(|s| !s.trim().is_empty())
+    })
 }
 
 fn check_sign_in(def: &HarnessDef, opts: &ScanOptions, _bin_path: &Path) -> HarnessSignIn {
@@ -483,7 +491,7 @@ fn check_sign_in(def: &HarnessDef, opts: &ScanOptions, _bin_path: &Path) -> Harn
     match def.slug {
         "claude-code" => {
             // When scanning the real host (`include_system_dirs`), pass `None` so `CLAUDE_CONFIG_DIR`
-            // is respected without prompting Keychain; also passively check `~/.claude.json` oauthAccount.
+            // is respected without prompting Keychain; on macOS also passively check `~/.claude.json` oauthAccount.
             let state = if opts.include_system_dirs {
                 usage_probes::claude_sign_in_state(None, opts.now)
             } else {
@@ -492,11 +500,11 @@ fn check_sign_in(def: &HarnessDef, opts: &ScanOptions, _bin_path: &Path) -> Harn
             if state != HarnessSignIn::NotSignedIn {
                 return state;
             }
+            #[cfg(target_os = "macos")]
             if claude_json_has_oauth_account(home) {
-                HarnessSignIn::SignedIn
-            } else {
-                HarnessSignIn::NotSignedIn
+                return HarnessSignIn::SignedIn;
             }
+            HarnessSignIn::NotSignedIn
         }
         "codex" => {
             let state = if opts.include_system_dirs {

@@ -142,6 +142,8 @@ final class AppModel: ObservableObject {
     /// The model picked for a chat that has not been sent yet. Cleared whenever the
     /// chat changes, so a choice never carries into another chat.
     @Published var newChatModel: String?
+    @Published var newChatEffort: String = AppModel.storedDefaultEffort()
+    @Published var newChatUltracode = false
 
     /// Pending approvals across every chat: `GET /v1/approvals` plus approval events.
     @Published private(set) var approvalBook = ApprovalBook()
@@ -350,7 +352,31 @@ final class AppModel: ObservableObject {
     /// The family of a registry id as the hub reports it on a thread or chat.
     func family(ofModel id: String) -> ModelFamily { ModelFamily.of(registryId: id, in: models) }
 
+    func findDevice(_ id: String) -> DeviceInfo? {
+        guard !id.isEmpty else { return nil }
+        return devices.first { $0.id == id || $0.aliases.contains(id) }
+    }
+
+    func isDeviceOnline(_ id: String) -> Bool {
+        if id == "hub" { return true }
+        return findDevice(id)?.online ?? false
+    }
+
     func deviceDisplayName(_ id: String) -> String { deviceName(id) }
+
+    static func storedDefaultEffort() -> String {
+        let raw = (UserDefaults.standard.string(forKey: "grouper.defaultEffort") ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return ["low", "medium", "high", "xhigh"].contains(raw) ? raw : "medium"
+    }
+
+    static func saveDefaultEffort(_ effort: String) {
+        let v = effort.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !["low", "medium", "high", "xhigh"].contains(v) || v == "medium" {
+            UserDefaults.standard.removeObject(forKey: "grouper.defaultEffort")
+        } else {
+            UserDefaults.standard.set(v, forKey: "grouper.defaultEffort")
+        }
+    }
 
     func threadTitle(_ id: String?) -> String {
         guard let id, let title = threads.first(where: { $0.id == id })?.title, !title.isEmpty else { return "Thread" }
@@ -998,6 +1024,7 @@ final class AppModel: ObservableObject {
         }
         selectedConversationId = id
         newChatModel = nil
+        newChatUltracode = false
         rememberRecent(PaletteItem(target: .chat(id: id), title: "", subtitle: "").id)
         streamTask.cancel()
         do {
@@ -1017,14 +1044,16 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func send(_ text: String, model: String? = nil) async -> Bool {
+    func send(_ text: String, model: String? = nil, effort: String? = nil, ultracode: Bool = false) async -> Bool {
         guard let client else { return false }
         do {
             let response = try await client.sendChat(
                 text: text,
                 conversationId: selectedConversationId,
                 mode: selectedConversationId == nil ? newChatMode : nil,
-                model: selectedConversationId == nil ? model : nil
+                model: selectedConversationId == nil ? model : nil,
+                effort: effort,
+                ultracode: ultracode
             )
             if selectedConversationId != response.conversationId {
                 await refreshConversations()
@@ -1037,10 +1066,10 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func setConversationModel(_ modelId: String?) async {
+    func setConversationModel(_ modelId: String?, effort: String? = nil, ultracode: Bool? = nil) async {
         guard let client, let conversationId = selectedConversationId else { return }
         do {
-            let updated = try await client.setConversationModel(modelId, conversationId: conversationId)
+            let updated = try await client.setConversationModel(modelId, conversationId: conversationId, effort: effort, ultracode: ultracode)
             if let index = conversations.firstIndex(where: { $0.id == updated.id }) {
                 conversations[index] = updated
             }
@@ -1053,6 +1082,7 @@ final class AppModel: ObservableObject {
     func loadProviders() async {
         guard let client else { return }
         if let loaded = try? await client.models() { models = loaded }
+        if let devs = try? await client.devices() { devices = devs }
         do {
             providers = try await client.providers().sorted { $0.id < $1.id }
             providersLoaded = true
@@ -1106,6 +1136,15 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Revoke and remove a device from the account.
+    func removeDevice(id: String) async throws {
+        guard let client else {
+            throw HubClientError.hubOffline("Not connected to a hub.")
+        }
+        try await client.revokeDevice(id: id)
+        await refreshDevices()
+    }
+
     func refreshThreads(conversationId: String) async {
         guard let client else { return }
         do {
@@ -1131,6 +1170,7 @@ final class AppModel: ObservableObject {
         chatNotice = nil
         newChatMode = mode
         newChatModel = nil
+        newChatUltracode = false
     }
 
     func messageThread(_ id: String, text: String) async -> Bool {
@@ -1450,5 +1490,8 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func deviceName(_ id: String) -> String { devices.first { $0.id == id }?.name ?? id }
+    private func deviceName(_ id: String) -> String {
+        if id == "hub" { return "Hub" }
+        return findDevice(id)?.name ?? id
+    }
 }
