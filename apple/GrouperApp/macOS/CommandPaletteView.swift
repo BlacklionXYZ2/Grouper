@@ -221,6 +221,8 @@ struct CommandPaletteView: View {
 struct ModelsListView: View {
     @EnvironmentObject private var model: AppModel
     let highlighted: String?
+    @State private var showingAddKey = false
+    @State private var refreshing = false
 
     private struct ProviderGroup: Identifiable {
         let id: String
@@ -255,12 +257,61 @@ struct ModelsListView: View {
             }
         }
         .navigationTitle("Models")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    showingAddKey = true
+                } label: {
+                    Label("Add API Key", systemImage: "plus")
+                }
+                .help("Add or update a provider API key")
+                .disabled(!model.online)
+            }
+            ToolbarItem {
+                Button {
+                    refreshing = true
+                    Task {
+                        await model.refreshSubscriptionsAndModels()
+                        refreshing = false
+                    }
+                } label: {
+                    if refreshing {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Label("Refresh", systemImage: "arrow.clockwise")
+                    }
+                }
+                .help("Refresh subscription services and models")
+                .disabled(refreshing || !model.online)
+            }
+        }
+        .sheet(isPresented: $showingAddKey) {
+            AddProviderKeySheet()
+                .environmentObject(model)
+        }
         .task { await model.loadProviders() }
+    }
+
+    private func deviceName(for id: String?) -> String? {
+        guard let id, !id.isEmpty else { return nil }
+        return model.devices.first(where: { $0.id == id || $0.name == id })?.name ?? id
     }
 
     private func providerTitle(_ id: String) -> String {
         guard let provider = model.providers.first(where: { $0.id == id }) else { return id }
-        return "\(id) · \(provider.kind) · \(provider.hasKey ? "key set" : "no key")"
+        var parts = [id, provider.kind, provider.hasKey ? "key set" : "no key"]
+        if let dev = deviceName(for: provider.viaDevice) {
+            parts.append("on \(dev)")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func subtitle(for entry: ModelEntry) -> String {
+        var sub = entry.roles.isEmpty ? entry.model : "\(entry.model) · \(entry.roles.joined(separator: ", "))"
+        if let dev = deviceName(for: entry.deviceId) {
+            sub += " · on \(dev)"
+        }
+        return sub
     }
 
     private func row(_ entry: ModelEntry) -> some View {
@@ -268,12 +319,106 @@ struct ModelsListView: View {
             FamilyMark(family: ModelFamily.of(entry))
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.id).font(.body.monospaced())
-                Text(entry.roles.isEmpty ? entry.model : "\(entry.model) · \(entry.roles.joined(separator: ", "))")
+                Text(subtitle(for: entry))
                     .font(.caption).foregroundStyle(Theme.text2)
             }
             Spacer()
         }
         .padding(.vertical, 2)
         .listRowBackground(entry.id == highlighted ? Theme.surfaceSelect : nil)
+    }
+}
+
+private struct AddProviderKeySheet: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+
+    enum Preset: String, CaseIterable, Identifiable {
+        case anthropic, openai, google, openrouter, xai, deepseek, custom
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .anthropic: return "Anthropic"
+            case .openai: return "OpenAI"
+            case .google: return "Google Gemini"
+            case .openrouter: return "OpenRouter"
+            case .xai: return "xAI (Grok)"
+            case .deepseek: return "DeepSeek"
+            case .custom: return "Custom (OpenAI-compatible)"
+            }
+        }
+        var kind: String {
+            switch self {
+            case .anthropic: return "anthropic"
+            case .google: return "google"
+            default: return "openai"
+            }
+        }
+        var defaultBaseUrl: String? {
+            switch self {
+            case .openrouter: return "https://openrouter.ai/api/v1"
+            case .xai: return "https://api.x.ai/v1"
+            case .deepseek: return "https://api.deepseek.com/v1"
+            default: return nil
+            }
+        }
+    }
+
+    @State private var preset: Preset = .anthropic
+    @State private var customId = ""
+    @State private var customBaseUrl = ""
+    @State private var apiKey = ""
+    @State private var saving = false
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Picker("Provider", selection: $preset) {
+                    ForEach(Preset.allCases) { p in
+                        Text(p.label).tag(p)
+                    }
+                }
+                if preset == .custom {
+                    TextField("Provider ID (e.g. my-proxy)", text: $customId)
+                        .autocorrectionDisabled()
+                    TextField("Base URL (e.g. https://.../v1)", text: $customBaseUrl)
+                        .autocorrectionDisabled()
+                }
+                SecureField("API Key", text: $apiKey)
+                if let error {
+                    Text(error).font(.caption).foregroundStyle(Theme.danger)
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("Add API Key")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(saving ? "Saving…" : "Save") {
+                        Task { await save() }
+                    }
+                    .disabled(saving || apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                              || (preset == .custom && customId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+                }
+            }
+        }
+        .frame(minWidth: 400, minHeight: 260)
+    }
+
+    private func save() async {
+        saving = true
+        error = nil
+        let id = preset == .custom ? customId : preset.rawValue
+        let baseUrl = preset == .custom ? customBaseUrl : preset.defaultBaseUrl
+        do {
+            try await model.saveProviderKey(id: id, kind: preset.kind, baseUrl: baseUrl, apiKey: apiKey)
+            dismiss()
+        } catch {
+            self.error = error.localizedDescription
+        }
+        saving = false
     }
 }

@@ -43,6 +43,18 @@ public struct MutationResponse: Codable, Equatable, Sendable {
 public struct ToolCallResponse: Codable, Equatable, Sendable { public let ok: Bool; public let output: String }
 public struct ModelImportResult: Codable, Equatable, Sendable { public let model: ModelEntry; public let proposalId: Int64? }
 
+public struct HubRelayState: Codable, Equatable, Sendable {
+    public let enabled: Bool
+    public let url: String?
+    public let linked: Bool
+    public let status: String
+}
+
+private struct HubRelayLinkRequest: Codable {
+    let idToken: String
+    let relayNonce: String
+}
+
 public struct ModelImportRequest: Codable, Equatable, Sendable {
     public let provider: String; public let model: String; public let id: String?; public let roles: [String]?; public let local: Bool?
     public init(provider: String, model: String, id: String? = nil, roles: [String]? = nil, local: Bool? = nil) {
@@ -210,6 +222,10 @@ public actor HubClient {
     public func saveProvider(_ provider: ProviderConfig) async throws -> JSONValue {
         try await send(["v1", "providers", provider.id], method: "PUT", body: provider)
     }
+    @discardableResult
+    public func syncProviderModels(id: String) async throws -> JSONValue {
+        try await send(["v1", "providers", id, "sync-models"], method: "POST", body: EmptyRequest())
+    }
     public func saveModel(_ model: ModelEntry) async throws -> ModelEntry {
         try await send(["v1", "models", model.id], method: "PUT", body: model)
     }
@@ -235,6 +251,19 @@ public actor HubClient {
 
     public func refreshUsage() async throws -> JSONValue {
         try await send(["v1", "usage", "refresh"], method: "POST", body: EmptyRequest())
+    }
+
+    public func hubRelayState() async throws -> HubRelayState {
+        try await get(["v1", "relay"])
+    }
+
+    public func hubRelayNonce() async throws -> RelayNonceResponse {
+        try await send(["v1", "relay", "nonce"], method: "POST", body: EmptyRequest())
+    }
+
+    @discardableResult
+    public func linkHubRelay(idToken: String, relayNonce: String) async throws -> HubRelayState {
+        try await send(["v1", "relay", "link"], method: "POST", body: HubRelayLinkRequest(idToken: idToken, relayNonce: relayNonce))
     }
 
     public func workspaceFiles(threadId: String) async throws -> WorkspaceListing { try await get(["v1", "threads", threadId, "files"]) }

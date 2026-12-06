@@ -3,7 +3,6 @@ import SwiftUI
 
 struct SettingsView: View {
     @EnvironmentObject private var model: AppModel
-    @State private var editingHubAddress = false
     #if os(macOS)
     @EnvironmentObject private var node: MacNodeController
     @State private var savingDeviceToken = false
@@ -12,30 +11,6 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section("Connection") {
-                Button {
-                    editingHubAddress = true
-                } label: {
-                    LabeledContent("Hub address") {
-                        HStack(spacing: 6) {
-                            Text(model.hubURL)
-                                .foregroundStyle(Theme.text2)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                            Image(systemName: "chevron.right")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(Theme.text3)
-                                .accessibilityHidden(true)
-                        }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint("Changes the hub address")
-                if !model.isDefaultHubAddress {
-                    Button("Use default") {
-                        model.resetHubAddressToDefault()
-                    }
-                }
                 LabeledContent("Status", value: model.online ? "Connected" : "Offline")
                 Button("Check now") { Task { await model.connect(save: false) } }
                     .disabled(model.adminToken.isEmpty)
@@ -118,10 +93,6 @@ struct SettingsView: View {
         #endif
         .grouperListBackground()
         .navigationTitle("Settings")
-        .sheet(isPresented: $editingHubAddress) {
-            HubAddressEditorSheet()
-                .environmentObject(model)
-        }
     }
 }
 

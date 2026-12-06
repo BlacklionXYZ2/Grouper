@@ -192,6 +192,10 @@ final class AppModel: ObservableObject {
     private var initialLoadDone = false
 
     init() {
+        if let saved = UserDefaults.standard.string(forKey: HubAddress.overrideKey),
+           saved.contains("127.0.0.1") || saved.contains("localhost") {
+            UserDefaults.standard.removeObject(forKey: HubAddress.overrideKey)
+        }
         hubURL = HubAddress.resolve(savedOverride: UserDefaults.standard.string(forKey: HubAddress.overrideKey))
         adminToken = KeychainStore.read(.admin) ?? ""
         relayTokenValue = KeychainStore.read(.relay) ?? ""
@@ -618,13 +622,33 @@ final class AppModel: ObservableObject {
             try KeychainStore.save(claimed.token, as: .admin)
             UserDefaults.standard.set(claimed.deviceName, forKey: Self.appDeviceNameKey)
             UserDefaults.standard.set(GoogleSignInClient.current.rawValue, forKey: Self.appDevicePlatformKey)
-            UserDefaults.standard.set(localURL, forKey: HubAddress.overrideKey)
-            hubURL = localURL
+
+            // Link the embedded local hub to the relay domain so it tunnels through
+            // `HubAddress.defaultAddress` instead of switching `hubURL` to a loopback port.
+            let localClient = try HubClient(baseURL: localURL, token: claimed.token)
+            let relayState = try? await localClient.hubRelayState()
+            if relayState?.linked != true {
+                let rNonce = try await localClient.hubRelayNonce()
+                let relayIdToken = try await GoogleSignIn.idToken(oauth: oauth, nonce: RelayNonce.hashed(rNonce.nonce))
+                _ = try await localClient.linkHubRelay(idToken: relayIdToken, relayNonce: rNonce.nonce)
+            }
+            if relayToken(for: HubAddress.defaultAddress) == nil {
+                _ = try? await signInToRelay(hub: HubAddress.defaultAddress, oauth: oauth)
+            }
+
+            UserDefaults.standard.removeObject(forKey: HubAddress.overrideKey)
+            hubURL = HubAddress.defaultAddress
             adminToken = claimed.token
             hostingLocalHub = true
             hubUnreachable = false
             relayProblem = nil
             hubOfflineNotice = nil
+
+            // Give the embedded hub a moment to bring up its outbound tunnel to the relay.
+            for _ in 0..<6 {
+                if (try? await localClient.hubRelayState().status) == "connected" { break }
+                try? await Task.sleep(for: .milliseconds(500))
+            }
         } catch {
             errorMessage = GoogleSignIn.message(for: error)
             return
@@ -1036,6 +1060,34 @@ final class AppModel: ObservableObject {
         } catch {
             // The picker still groups by provider id; it just cannot show kind or key status.
             providersFailed = true
+        }
+    }
+
+    /// Save an API key for a provider, sync its models on the hub, and reload providers/models.
+    func saveProviderKey(id: String, kind: String, baseUrl: String?, apiKey: String) async throws {
+        guard let client else {
+            throw HubClientError.hubOffline("Not connected to a hub.")
+        }
+        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedBase = baseUrl?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let config = ProviderConfig(
+            id: id.trimmingCharacters(in: .whitespacesAndNewlines),
+            kind: kind,
+            baseUrl: trimmedBase?.isEmpty == false ? trimmedBase : nil,
+            apiKey: trimmedKey.isEmpty ? nil : trimmedKey
+        )
+        _ = try await client.saveProvider(config)
+        _ = try? await client.syncProviderModels(id: config.id)
+        await loadProviders()
+    }
+
+    /// Refresh subscription usage probes, providers, models, and device status from the hub.
+    func refreshSubscriptionsAndModels() async {
+        guard let client else { return }
+        _ = try? await client.refreshUsage()
+        await loadProviders()
+        if let loadedDevices = try? await client.devices() {
+            devices = loadedDevices
         }
     }
 

@@ -356,6 +356,7 @@ fn read_claude_keychain_json() -> Option<String> {
 fn load_claude_credentials(home: Option<&Path>, now: u64) -> CredLoad<ClaudeCredentials> {
     #[cfg(target_os = "macos")]
     if home.is_none()
+        && std::env::var("GROUPER_ALLOW_CLAUDE_KEYCHAIN").ok().as_deref() == Some("1")
         && let Some(text) = read_claude_keychain_json()
     {
         return parse_claude_credentials_json(&text, now);
@@ -905,7 +906,28 @@ async fn probe_grok_with(
     }
 }
 
+/// Returns true if Antigravity has a non-empty local credential file on disk, so we never
+/// invoke `agy` (which can prompt for sign-in) when not signed in.
+pub(crate) fn antigravity_has_local_credentials(home: Option<&Path>) -> bool {
+    let base = match home.map(Path::to_path_buf).or_else(dirs::home_dir) {
+        Some(h) => h,
+        None => return false,
+    };
+    let files = [
+        base.join(".gemini").join("antigravity-cli").join("auth.json"),
+        base.join(".gemini").join("antigravity").join("auth.json"),
+        base.join(".gemini").join("oauth_creds.json"),
+        base.join(".antigravity").join("auth.json"),
+        base.join(".antigravity").join("credentials.json"),
+        base.join(".config").join("antigravity").join("auth.json"),
+    ];
+    files.iter().any(|p| std::fs::metadata(p).map(|m| m.is_file() && m.len() > 2).unwrap_or(false))
+}
+
 async fn probe_antigravity(fetched_at: u64) -> UsageProbeEntry {
+    if !antigravity_has_local_credentials(None) {
+        return status_entry("antigravity", "not_signed_in", "not signed in");
+    }
     let program = tokio::task::spawn_blocking(|| crate::harness::locate_cli("antigravity")).await.ok().flatten();
     let Some(program) = program else {
         return status_entry("antigravity", "unavailable", "unavailable: Antigravity CLI not found");

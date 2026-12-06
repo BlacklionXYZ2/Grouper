@@ -448,7 +448,17 @@ pub(crate) fn cli_version(slug: &str) -> Option<String> {
 
 // ---- Sign-in state checks (presence + expiry only, zero token retention)
 
-fn check_sign_in(def: &HarnessDef, opts: &ScanOptions, bin_path: &Path) -> HarnessSignIn {
+fn claude_json_has_oauth_account(home: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(home.join(".claude.json")) else {
+        return false;
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return false;
+    };
+    val.get("oauthAccount").is_some_and(|v| !v.is_null())
+}
+
+fn check_sign_in(def: &HarnessDef, opts: &ScanOptions, _bin_path: &Path) -> HarnessSignIn {
     // When `include_system_dirs` is false (isolated/temp-home scans), require `home` so we
     // never fall back to host environment variables or the macOS Keychain.
     let Some(home) = opts.home.as_deref() else {
@@ -465,11 +475,19 @@ fn check_sign_in(def: &HarnessDef, opts: &ScanOptions, bin_path: &Path) -> Harne
     match def.slug {
         "claude-code" => {
             // When scanning the real host (`include_system_dirs`), pass `None` so `CLAUDE_CONFIG_DIR`
-            // and macOS Keychain are respected just like `usage_probes.rs`.
-            if opts.include_system_dirs {
+            // is respected without prompting Keychain; also passively check `~/.claude.json` oauthAccount.
+            let state = if opts.include_system_dirs {
                 usage_probes::claude_sign_in_state(None, opts.now)
             } else {
                 usage_probes::claude_sign_in_state(Some(home), opts.now)
+            };
+            if state != HarnessSignIn::NotSignedIn {
+                return state;
+            }
+            if claude_json_has_oauth_account(home) {
+                HarnessSignIn::SignedIn
+            } else {
+                HarnessSignIn::NotSignedIn
             }
         }
         "codex" => {
@@ -492,27 +510,23 @@ fn check_sign_in(def: &HarnessDef, opts: &ScanOptions, bin_path: &Path) -> Harne
             check_json_credential_files(&[auth_path], opts.now)
         }
         "antigravity" => {
-            // VERIFY: Antigravity credential file locations and expiry fields.
             let files = [
                 home.join(".gemini").join("antigravity-cli").join("auth.json"),
+                home.join(".gemini").join("antigravity").join("auth.json"),
                 home.join(".gemini").join("oauth_creds.json"),
                 home.join(".antigravity").join("auth.json"),
                 home.join(".antigravity").join("credentials.json"),
                 home.join(".config").join("antigravity").join("auth.json"),
             ];
-            let state = check_json_credential_files(&files, opts.now);
-            if state != HarnessSignIn::NotSignedIn || !opts.run_commands {
-                return state;
-            }
-            // VERIFY: Fallback `agy models` exit status check when credentials live in OS keychain.
-            if run_cli_stdout(bin_path, &["models"]).is_some() {
-                HarnessSignIn::SignedIn
-            } else {
-                HarnessSignIn::NotSignedIn
-            }
+            check_json_credential_files(&files, opts.now)
         }
         "grok" => {
-            // VERIFY: Grok CLI credential/settings file paths and schema.
+            if opts.include_system_dirs
+                && (std::env::var("GROK_API_KEY").is_ok_and(|v| !v.trim().is_empty())
+                    || std::env::var("XAI_API_KEY").is_ok_and(|v| !v.trim().is_empty()))
+            {
+                return HarnessSignIn::SignedIn;
+            }
             let files = [
                 home.join(".grok").join("credentials.json"),
                 home.join(".grok").join("auth.json"),
@@ -520,15 +534,7 @@ fn check_sign_in(def: &HarnessDef, opts: &ScanOptions, bin_path: &Path) -> Harne
                 home.join(".config").join("grok").join("credentials.json"),
                 home.join(".config").join("grok").join("config.json"),
             ];
-            let state = check_json_credential_files(&files, opts.now);
-            if state != HarnessSignIn::NotSignedIn || !opts.run_commands {
-                return state;
-            }
-            // VERIFY: `grok models` output check when authenticated via environment/keychain.
-            match run_cli_stdout(bin_path, &["models"]) {
-                Some(out) if !looks_unauthenticated(&out) => HarnessSignIn::SignedIn,
-                _ => HarnessSignIn::NotSignedIn,
-            }
+            check_json_credential_files(&files, opts.now)
         }
         "hermes" => {
             // VERIFY: Hermes credential files, `.env`, and `provider_models_cache.json`.
