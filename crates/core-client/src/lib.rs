@@ -823,13 +823,18 @@ async fn connect_once(
     let threads = Arc::new(Threads::new(out_tx.clone(), on_overflow.clone()));
     let _stop_threads = StopOnDisconnect(threads.clone());
     // This device's MCP server; the hub is its client.
+    let enabled_harnesses = if config.usage_probes {
+        config.usage_probe_providers.clone().unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     let mcp = ServerSession::start(
         DeviceServer::new(config, handler.clone(), host.clone(), folders.clone()),
         out_tx.clone(),
         on_overflow.clone(),
     );
     let (rescan_tx, rescan_rx) = tokio::sync::watch::channel(0u64);
-    let _harnesses = harness::HarnessSession::start(host.subscribe(), rescan_rx, out_tx.clone(), on_overflow);
+    let _harnesses = harness::HarnessSession::start(host.subscribe(), rescan_rx, enabled_harnesses, out_tx.clone(), on_overflow);
     let mut ping = tokio::time::interval(Duration::from_secs(PING_INTERVAL_SECS));
     ping.tick().await;
 

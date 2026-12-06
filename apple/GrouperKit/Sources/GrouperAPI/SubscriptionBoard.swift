@@ -323,18 +323,34 @@ public enum SubscriptionBoard {
     /// keys match, separate cards when they differ, one per device when a probe sent no key.
     public static func build(snapshots: [UsageSnapshot], devices: [DeviceInfo], providers: [ProviderInfo] = [],
                              now: Date = Date()) -> SubscriptionBoardResult {
+        func findDevice(_ id: String) -> DeviceInfo? {
+            guard !id.isEmpty else { return nil }
+            return devices.first { $0.id == id || $0.aliases.contains(id) }
+        }
         func deviceName(_ id: String) -> String {
-            if let device = devices.first(where: { $0.id == id }) { return device.name }
+            if let device = findDevice(id) { return device.name }
             return id.isEmpty ? "a device" : id
+        }
+        func readingOff(deviceId: String, provider: String) -> Bool {
+            guard let device = findDevice(deviceId), let on = device.usageProbes else { return false }
+            if !on { return true }
+            let advertised = device.usageProbeProviders.map { $0.lowercased() }
+            return !advertised.isEmpty && !advertised.contains(provider)
         }
 
         // 1. One reading per provider and device: the newest probe's rows, plus any status rows.
+        // Skip snapshots from removed devices or providers disabled on that device.
         var windows: [String: [UsageSnapshot]] = [:]
         var statuses: [String: [UsageSnapshot]] = [:]
         var order: [String] = []
         for s in snapshots where s.source == "probe" {
             let provider = s.provider.lowercased()
-            let key = provider + "\u{1F}" + (s.deviceId ?? "")
+            let devId = s.deviceId ?? ""
+            if !devId.isEmpty && !devices.isEmpty {
+                if findDevice(devId) == nil { continue }
+                if readingOff(deviceId: devId, provider: provider) { continue }
+            }
+            let key = provider + "\u{1F}" + devId
             if windows[key] == nil && statuses[key] == nil { order.append(key) }
             if s.kind == "status" { statuses[key, default: []].append(s) }
             else { windows[key, default: []].append(s) }
@@ -352,16 +368,11 @@ public enum SubscriptionBoard {
         var mergeOrder: [String] = []
         var merged: [String: [Reading]] = [:]
         for reading in readings where !reading.windows.isEmpty {
-            let id = reading.accountKey.map { "\(reading.provider)|\($0)" } ?? "\(reading.provider)|device:\(reading.deviceId)"
+            let acct = reading.account.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let id = reading.accountKey.map { "\(reading.provider)|\($0)" }
+                ?? "\(reading.provider)|acct:\(acct.isEmpty ? "default" : acct)"
             if merged[id] == nil { mergeOrder.append(id) }
             merged[id, default: []].append(reading)
-        }
-
-        func readingOff(deviceId: String, provider: String) -> Bool {
-            guard let device = devices.first(where: { $0.id == deviceId }), let on = device.usageProbes else { return false }
-            if !on { return true }
-            let advertised = device.usageProbeProviders.map { $0.lowercased() }
-            return !advertised.isEmpty && !advertised.contains(provider)
         }
 
         var cards: [SubscriptionCard] = []
@@ -375,11 +386,15 @@ public enum SubscriptionBoard {
                 let name = deviceName(member.deviceId)
                 for status in member.statuses {
                     let state = statusState(status.window)
-                    if member.deviceId == newest.deviceId { degraded = true }
                     switch state {
-                    case .expired: cardNotes.append("Sign-in expired on \(name). Open \(kind?.appName ?? "the app") there to renew it.")
-                    case .notSignedIn: cardNotes.append("Signed out on \(name).")
-                    case .unavailable: cardNotes.append("\(name): \(sentence(statusMessage(status.window)))")
+                    case .expired:
+                        if member.deviceId == newest.deviceId { degraded = true }
+                        cardNotes.append("Sign-in expired on \(name). Open \(kind?.appName ?? "the app") there to renew it.")
+                    case .notSignedIn:
+                        break
+                    case .unavailable:
+                        if member.deviceId == newest.deviceId { degraded = true }
+                        cardNotes.append("\(name): \(sentence(statusMessage(status.window)))")
                     }
                 }
                 if readingOff(deviceId: member.deviceId, provider: member.provider) {
@@ -402,8 +417,7 @@ public enum SubscriptionBoard {
             a.maxUsedPct != b.maxUsedPct ? a.maxUsedPct > b.maxUsedPct : a.planName < b.planName
         }
 
-        // 3. Slim notes: a status with no numbers behind it, and devices that have a harness
-        // signed in but are not reading (spec 5.4, as changed by the owner decisions).
+        // 3. Slim notes: expired/unavailable states only (never emit "not signed in" spam).
         var notes: [SubscriptionNote] = []
         var seenReading = Set<String>()
         for reading in readings {
@@ -414,7 +428,7 @@ public enum SubscriptionBoard {
             let id = "status|\(reading.provider)|\(reading.deviceId)"
             switch statusState(status.window) {
             case .notSignedIn:
-                notes.append(SubscriptionNote(id: id, kind: .notSignedIn, text: "\(who): not signed in.", hint: nil))
+                break
             case .expired:
                 notes.append(SubscriptionNote(id: id, kind: .expired,
                                               text: "\(who): sign-in expired. Open \(kind?.appName ?? "the app") there to renew it.", hint: nil))

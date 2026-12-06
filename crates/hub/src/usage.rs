@@ -409,13 +409,51 @@ impl Db {
     }
 
     /// The newest observation for each provider/account/device/kind/window/currency tuple.
+    pub fn prune_disabled_probe_snapshots(&self, device_id: &str, enabled: bool, providers: &[String]) {
+        let c = self.c();
+        if !enabled {
+            let _ = c.execute(
+                "DELETE FROM usage_snapshots WHERE device_id = ?1 AND source = 'probe'",
+                [device_id],
+            );
+            return;
+        }
+        if providers.is_empty() {
+            return;
+        }
+        let allowed: std::collections::HashSet<String> =
+            providers.iter().map(|p| p.trim().to_ascii_lowercase()).filter(|p| !p.is_empty()).collect();
+        if allowed.is_empty() {
+            return;
+        }
+        let existing: Vec<String> = {
+            let Ok(mut st) = c.prepare(
+                "SELECT DISTINCT provider FROM usage_snapshots WHERE device_id = ?1 AND source = 'probe'",
+            ) else {
+                return;
+            };
+            st.query_map([device_id], |r| r.get::<_, String>(0))
+                .map(|rows| rows.filter_map(Result::ok).collect())
+                .unwrap_or_default()
+        };
+        for prov in existing {
+            if !allowed.contains(&prov.to_ascii_lowercase()) {
+                let _ = c.execute(
+                    "DELETE FROM usage_snapshots WHERE device_id = ?1 AND source = 'probe' AND provider = ?2",
+                    params![device_id, prov],
+                );
+            }
+        }
+    }
+
     pub fn latest_usage_snapshots(&self) -> Result<Vec<UsageSnapshot>> {
         let c = self.c();
         let mut statement = c.prepare(
             "SELECT account, provider, kind, window, used_pct, used_amount, limit_amount, currency,
                     resets_at, source, device_id, fetched_at, label, account_key
              FROM usage_snapshots s
-             WHERE id = (
+             WHERE (s.device_id IS NULL OR s.device_id NOT IN (SELECT id FROM devices WHERE revoked = 1))
+               AND id = (
                SELECT id FROM usage_snapshots newest
                WHERE newest.account = s.account AND newest.provider = s.provider
                  AND newest.kind = s.kind AND newest.window = s.window

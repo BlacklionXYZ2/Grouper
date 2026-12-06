@@ -546,7 +546,11 @@ private struct HubSummaryCard: View {
                     }
                 }
                 .buttonStyle(GrouperActionButtonStyle(kind: .outline))
+                #if os(macOS)
+                .disabled(moving || replaced || staleEpoch)
+                #else
                 .disabled(!online || moving || replaced || staleEpoch)
+                #endif
             } else {
                 Text("Update your hub to move it to another computer.")
                     .font(Theme.Typeface.meta)
@@ -563,7 +567,7 @@ private struct HubSummaryCard: View {
                         Text("Take over as hub on this Mac")
                     }
                 }
-                .buttonStyle(GrouperActionButtonStyle(kind: .outline))
+                .buttonStyle(GrouperActionButtonStyle(kind: !online ? .primary : .outline))
                 .disabled(model.googleBusy || moving)
             }
             #endif
@@ -821,6 +825,41 @@ private struct ChangeHubSheet: View {
 
     private var installPickerList: some View {
         List {
+            if !model.online {
+                Section("Offline hub move") {
+                    #if os(macOS)
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Your current hub is offline. Move the hub to this Mac now — it will take over immediately and sync automatically when the old hub comes back online. Removing either device cancels the pending sync.")
+                            .font(.callout)
+                            .foregroundStyle(Theme.text2)
+                        Button {
+                            Task {
+                                await model.hostHubOnThisMacAndSignIn()
+                                if model.hostingLocalHub { dismiss() }
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                if model.googleBusy {
+                                    ProgressView().controlSize(.small)
+                                } else {
+                                    Image(systemName: "desktopcomputer")
+                                }
+                                Text(model.googleBusy ? "Moving hub here…" : "Move hub to this Mac")
+                            }
+                        }
+                        .buttonStyle(GrouperActionButtonStyle(kind: .primary))
+                        .disabled(model.googleBusy)
+                    }
+                    .padding(.vertical, 4)
+                    .listRowBackground(Theme.surface)
+                    #else
+                    Text("Your current hub is offline. Open Grouper on the Mac or PC you want to become the new hub and choose Change hub → Move hub here; it will sync when the old hub comes back online.")
+                        .font(.callout)
+                        .foregroundStyle(Theme.text2)
+                        .listRowBackground(Theme.surface)
+                    #endif
+                }
+            }
             if let response = moveStore.installsResponse {
                 Section {
                     ForEach(response.eligibleInstalls) { install in
@@ -832,7 +871,7 @@ private struct ChangeHubSheet: View {
                 } header: {
                     Text("Computers")
                 } footer: {
-                    Text("Both your current hub and the destination computer must be online to move.")
+                    Text("If the current hub is offline, move it from the destination computer and it will sync when the old hub comes back online.")
                 }
 
                 if !response.ineligibleInstalls.isEmpty {
@@ -851,7 +890,7 @@ private struct ChangeHubSheet: View {
                     }
                     .listRowBackground(Theme.surface)
                 }
-            } else {
+            } else if model.online {
                 Section {
                     Text("Couldn't load the device list from the hub.")
                         .font(.callout)

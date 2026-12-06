@@ -173,6 +173,7 @@ pub struct ScanOptions {
     pub include_system_dirs: bool,
     pub run_commands: bool,
     pub now: u64,
+    pub enabled_subscription_providers: Vec<String>,
 }
 
 impl ScanOptions {
@@ -187,6 +188,7 @@ impl ScanOptions {
             include_system_dirs: true,
             run_commands: true,
             now: now_secs(),
+            enabled_subscription_providers: Vec::new(),
         }
     }
 
@@ -198,7 +200,18 @@ impl ScanOptions {
             include_system_dirs: false,
             run_commands: false,
             now,
+            enabled_subscription_providers: Vec::new(),
         }
+    }
+}
+
+fn probe_provider_for_slug(slug: &str) -> Option<&'static str> {
+    match slug {
+        "claude-code" => Some("claude"),
+        "codex" => Some("codex"),
+        "grok" => Some("grok"),
+        "antigravity" => Some("antigravity"),
+        _ => None,
     }
 }
 
@@ -215,6 +228,15 @@ pub fn scan() -> Vec<DetectedHarness> {
 pub fn scan_with(opts: &ScanOptions) -> Vec<DetectedHarness> {
     let mut detected = Vec::new();
     for def in HARNESS_DEFS {
+        if !opts.enabled_subscription_providers.is_empty()
+            && let Some(probe) = probe_provider_for_slug(def.slug)
+            && !opts
+                .enabled_subscription_providers
+                .iter()
+                .any(|p| p.trim().eq_ignore_ascii_case(probe))
+        {
+            continue;
+        }
         let Some(bin_path) = find_harness_binary(def, opts) else {
             continue;
         };
@@ -255,6 +277,7 @@ impl HarnessSession {
     pub(crate) fn start(
         mut mcp_changes: watch::Receiver<u64>,
         mut rescan: watch::Receiver<u64>,
+        enabled_providers: Vec<String>,
         out: mpsc::Sender<NodeMessage>,
         on_overflow: Arc<dyn Fn() + Send + Sync>,
     ) -> Self {
@@ -267,7 +290,14 @@ impl HarnessSession {
             ticker.tick().await;
 
             loop {
-                let current = match tokio::task::spawn_blocking(scan).await {
+                let enabled = enabled_providers.clone();
+                let current = match tokio::task::spawn_blocking(move || {
+                    let mut opts = ScanOptions::host();
+                    opts.enabled_subscription_providers = enabled;
+                    scan_with(&opts)
+                })
+                .await
+                {
                     Ok(list) => list,
                     Err(e) => {
                         tracing::warn!("harness scan task failed: {e}");

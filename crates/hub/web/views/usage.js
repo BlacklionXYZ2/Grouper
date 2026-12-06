@@ -908,15 +908,24 @@ function renderUsageSummary(container, { conversation: filterCid = null, provide
   /** Cards merged by (provider, account_key), plus the slim cards for states with no bars. */
   function buildPlans() {
     const all = Array.isArray(st.snaps?.data) ? st.snaps.data : [];
-    const probe = all.filter((s) => s.source === 'probe');
+    const devices = store.devices || [];
+    const probe = all.filter((s) => {
+      if (s.source !== 'probe') return false;
+      if (s.device_id && devices.length) {
+        const dev = findDevice(s.device_id);
+        if (!dev) return false;
+        if (readingOn(dev, s.provider) === false) return false;
+      }
+      return true;
+    });
     const windows = probe.filter((s) => s.kind !== 'status');
     const statuses = probe.filter((s) => s.kind === 'status');
-    const devices = store.devices || [];
 
-    // Merge by provider and account_key; with no account_key, one card per device (spec decision 4).
+    // Merge by provider and account_key (or normalized account string when account_key is absent).
     const cards = new Map();
     for (const s of windows) {
-      const key = `${s.provider}|${s.account_key ? `k:${s.account_key}` : `d:${s.device_id || ''}`}`;
+      const acct = String(s.account || '').trim().toLowerCase() || 'default';
+      const key = `${s.provider}|${s.account_key ? `k:${s.account_key}` : `a:${acct}`}`;
       let c = cards.get(key);
       if (!c) {
         c = { key, provider: s.provider, plan: planTitle(s), devices: new Set(), rows: new Map(), newest: 0, notes: [], forceStale: false };
@@ -942,23 +951,18 @@ function renderUsageSummary(container, { conversation: filterCid = null, provide
     };
     for (const s of statuses) {
       const state = classify(s.window);
+      if (state === 'not_signed_in') continue;
       const dev = deviceName(s.device_id);
       const name = providerName(s.provider);
       const app = PLAN_PROVIDERS[s.provider]?.app || name;
       const card = [...cards.values()].find((c) => c.provider === s.provider && c.devices.has(s.device_id));
       if (card) {
-        // Values from this device are kept (stale), with the reason beside them.
         if (state === 'expired') {
           card.forceStale = true;
           card.notes.push(`Sign-in expired on ${dev}. Open ${app} there to renew it.`);
-        } else if (state === 'not_signed_in') {
-          card.forceStale = true;
-          card.notes.push(`${name} is not signed in on ${dev} now.`);
         } else {
           card.notes.push(`${dev}: ${sentenceCase(s.window)}`);
         }
-      } else if (state === 'not_signed_in') {
-        slim.push({ kind: 'status', provider: s.provider, device_id: s.device_id, text: `${name} on ${dev}: not signed in.`, at: s.fetched_at });
       } else if (state === 'expired') {
         slim.push({ kind: 'status', provider: s.provider, device_id: s.device_id, text: `${name} on ${dev}: sign-in expired. Open ${app} there to renew it.`, at: s.fetched_at });
       } else {

@@ -665,6 +665,7 @@ pub fn router(hub: Arc<Hub>) -> Router {
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/v1/hub", get(hub_info))
+        .route("/v1/hub/pending-syncs", get(list_pending_syncs).post(create_pending_sync))
         .route(core_protocol::CONNECT_PATH, any(connect))
         .route("/v1/events", any(events_ws))
         .route("/v1/devices", get(list_devices).post(register_device))
@@ -875,6 +876,40 @@ async fn revoke_device(State(hub): State<Arc<Hub>>, headers: HeaderMap, Path(id)
     }
     hub.broadcast_presence(&id).await;
     Json(json!({ "revoked": id })).into_response()
+}
+
+#[derive(Deserialize)]
+struct PendingSyncInput {
+    old_hub_device_id: String,
+    #[serde(default)]
+    new_hub_device_id: Option<String>,
+}
+
+async fn list_pending_syncs(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Response {
+    admin!(hub, headers);
+    Json(hub.db.pending_hub_syncs()).into_response()
+}
+
+async fn create_pending_sync(
+    State(hub): State<Arc<Hub>>,
+    headers: HeaderMap,
+    Json(body): Json<PendingSyncInput>,
+) -> Response {
+    let caller = admin!(hub, headers).device_id;
+    let old_id = body.old_hub_device_id.trim();
+    if old_id.is_empty() {
+        return err(StatusCode::BAD_REQUEST, "old_hub_device_id is required");
+    }
+    let new_id = body
+        .new_hub_device_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&caller);
+    match hub.db.record_pending_hub_sync(old_id, new_id) {
+        Ok(sync) => Json(sync).into_response(),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
 }
 
 async fn call_device(
@@ -1544,6 +1579,10 @@ async fn session(hub: Arc<Hub>, device_id: String, socket: WebSocket) -> Result<
         break (conn_id, tx, rx, close_handle, close_rx, closed_tx, orphans);
     };
     hub.db.touch(&device_id);
+    if hub.db.pending_hub_syncs().iter().any(|s| s.old_hub_device_id == device_id) {
+        tracing::info!(device = %device_id, "reconciling deferred hub sync for reconnected old hub");
+        hub.db.delete_pending_hub_syncs_for_device(&device_id);
+    }
     let _ = tx.try_send(HubMessage::Welcome {
         device_id: device_id.clone(),
         device_name: hub
@@ -1716,6 +1755,10 @@ async fn session(hub: Arc<Hub>, device_id: String, socket: WebSocket) -> Result<
     }
     hub.handover_acks.lock().await.retain(|_, r| !(r.device_id == device_id && r.conn_id == conn_id));
     hub.db.touch(&device_id);
+    if hub.db.pending_hub_syncs().iter().any(|s| s.old_hub_device_id == device_id) {
+        tracing::info!(device = %device_id, "reconciling deferred hub sync for reconnected old hub");
+        hub.db.delete_pending_hub_syncs_for_device(&device_id);
+    }
     drop(mcp);
     let final_error = match close_reason {
         Some(CloseReason::Replaced) => Some(HubMessage::Error { message: "replaced by a newer connection".into() }),

@@ -549,6 +549,13 @@ fn open_connection(data_dir: &Path) -> Result<Connection> {
            revoked INTEGER NOT NULL DEFAULT 0);
          CREATE INDEX IF NOT EXISTS orchestrator_tokens_conv ON orchestrator_tokens (conversation_id);",
     )?;
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS pending_hub_syncs (
+           id TEXT PRIMARY KEY,
+           old_hub_device_id TEXT NOT NULL,
+           new_hub_device_id TEXT NOT NULL,
+           created_at INTEGER NOT NULL);",
+    )?;
     Ok(conn)
 }
 
@@ -1195,13 +1202,88 @@ impl Db {
         }
         Ok(())
     }
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct PendingHubSync {
+    pub id: String,
+    pub old_hub_device_id: String,
+    pub new_hub_device_id: String,
+    pub created_at: u64,
+}
+
+impl Db {
+    pub fn record_pending_hub_sync(&self, old_hub_device_id: &str, new_hub_device_id: &str) -> Result<PendingHubSync> {
+        let sync = PendingHubSync {
+            id: random_hex(8),
+            old_hub_device_id: old_hub_device_id.trim().to_string(),
+            new_hub_device_id: new_hub_device_id.trim().to_string(),
+            created_at: now(),
+        };
+        self.c().execute(
+            "INSERT INTO pending_hub_syncs (id, old_hub_device_id, new_hub_device_id, created_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![sync.id, sync.old_hub_device_id, sync.new_hub_device_id, sync.created_at as i64],
+        )?;
+        Ok(sync)
+    }
+
+    pub fn pending_hub_syncs(&self) -> Vec<PendingHubSync> {
+        let c = self.c();
+        let Ok(mut st) = c.prepare(
+            "SELECT id, old_hub_device_id, new_hub_device_id, created_at FROM pending_hub_syncs ORDER BY created_at DESC",
+        ) else {
+            return Vec::new();
+        };
+        st.query_map([], |r| {
+            Ok(PendingHubSync {
+                id: r.get(0)?,
+                old_hub_device_id: r.get(1)?,
+                new_hub_device_id: r.get(2)?,
+                created_at: r.get::<_, i64>(3)?.max(0) as u64,
+            })
+        })
+        .map(|rows| rows.filter_map(Result::ok).collect())
+        .unwrap_or_default()
+    }
+
+    pub fn delete_pending_hub_syncs_for_device(&self, device_id: &str) {
+        let _ = self.c().execute(
+            "DELETE FROM pending_hub_syncs WHERE old_hub_device_id = ?1 OR new_hub_device_id = ?1",
+            [device_id],
+        );
+    }
 
     pub fn revoke_device(&self, id: &str) -> Result<()> {
-        let c = self.c();
-        if c.execute("UPDATE devices SET revoked = 1 WHERE id = ?1", [id])? == 0 {
+        let mut c = self.c();
+        let tx = c.transaction()?;
+        if tx.execute("UPDATE devices SET revoked = 1 WHERE id = ?1", [id])? == 0 {
             bail!("no such device");
         }
-        let _ = c.execute("DELETE FROM push_subscriptions WHERE device_id = ?1", [id]);
+        let _ = tx.execute("DELETE FROM push_subscriptions WHERE device_id = ?1", [id]);
+        let _ = tx.execute("DELETE FROM usage_snapshots WHERE device_id = ?1", [id]);
+        let _ = tx.execute(
+            "DELETE FROM pending_hub_syncs WHERE old_hub_device_id = ?1 OR new_hub_device_id = ?1",
+            [id],
+        );
+        let harness_key = format!("device_harnesses:{id}");
+        let host_key = format!("device_host_info:{id}");
+        let _ = tx.execute("DELETE FROM hub_meta WHERE key IN (?1, ?2)", params![harness_key, host_key]);
+
+        let at_suffix = format!("%@{id}");
+        let provider_ids: Vec<String> = {
+            let mut st = tx.prepare(
+                "SELECT id FROM providers WHERE id LIKE ?1 OR json_extract(options, '$.via_device') = ?2",
+            )?;
+            let rows = st.query_map(params![at_suffix, id], |r| r.get::<_, String>(0))?;
+            rows.filter_map(Result::ok).collect()
+        };
+        let _ = tx.execute("DELETE FROM models WHERE device_id = ?1", [id]);
+        for pid in &provider_ids {
+            let _ = tx.execute("DELETE FROM models WHERE provider_id = ?1", [pid]);
+            let _ = tx.execute("DELETE FROM providers WHERE id = ?1", [pid]);
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -1739,9 +1821,18 @@ impl Db {
         st.query_map([], |r| model_row(r, &device_map)).unwrap().filter_map(Result::ok).collect()
     }
 
-    /// Visible models only (excluding hidden rows).
+    /// Visible models only (excluding hidden rows and models belonging to revoked devices).
     pub fn visible_models(&self) -> Vec<ModelEntry> {
-        self.models().into_iter().filter(|m| !m.hidden).collect()
+        let revoked: std::collections::HashSet<String> = self
+            .devices()
+            .into_iter()
+            .filter(|d| d.revoked)
+            .map(|d| d.id)
+            .collect();
+        self.models()
+            .into_iter()
+            .filter(|m| !m.hidden && m.device_id.as_deref().is_none_or(|d| !revoked.contains(d)))
+            .collect()
     }
 
     /// The model to use for a role. Standard chat prefers a free model.

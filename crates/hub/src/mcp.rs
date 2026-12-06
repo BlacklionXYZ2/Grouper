@@ -113,6 +113,9 @@ impl McpSession {
                         h.db.set_device_folders(&device_id, &folders);
                         // Kept after the device disconnects, so an offline device still shows it.
                         h.db.set_device_usage_probes(&device_id, usage_probes, &usage_probe_providers);
+                        if usage_probes {
+                            h.db.prune_disabled_probe_snapshots(&device_id, true, &usage_probe_providers);
+                        }
                     }
                     None => return,
                 }
