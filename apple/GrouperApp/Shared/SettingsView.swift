@@ -3,6 +3,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @EnvironmentObject private var model: AppModel
+    @State private var showingAddKey = false
     #if os(macOS)
     @EnvironmentObject private var node: MacNodeController
     @State private var savingDeviceToken = false
@@ -14,6 +15,16 @@ struct SettingsView: View {
                 LabeledContent("Status", value: model.online ? "Connected" : "Offline")
                 Button("Check now") { Task { await model.connect(save: false) } }
                     .disabled(model.adminToken.isEmpty)
+            }
+            Section("Models & API Keys") {
+                Button("Add API Key…") {
+                    showingAddKey = true
+                }
+                .disabled(!model.online)
+                Button("Refresh subscriptions & models") {
+                    Task { await model.refreshSubscriptionsAndModels() }
+                }
+                .disabled(!model.online)
             }
             AccountSettingsSection()
             #if os(macOS)
@@ -93,6 +104,138 @@ struct SettingsView: View {
         #endif
         .grouperListBackground()
         .navigationTitle("Settings")
+        .sheet(isPresented: $showingAddKey) {
+            AddProviderKeySheet()
+                .environmentObject(model)
+        }
+    }
+}
+
+struct AddProviderKeySheet: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+
+    enum Preset: String, CaseIterable, Identifiable {
+        case anthropic, openai, gemini, openrouter, deepseek, kimi, minimax, alibaba, xai, groq, mistral, together, fireworks, perplexity, custom
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .anthropic: return "Anthropic"
+            case .openai: return "OpenAI"
+            case .gemini: return "Google Gemini"
+            case .openrouter: return "OpenRouter"
+            case .deepseek: return "DeepSeek"
+            case .kimi: return "Kimi (Moonshot)"
+            case .minimax: return "MiniMax"
+            case .alibaba: return "Alibaba (Qwen)"
+            case .xai: return "xAI (Grok)"
+            case .groq: return "Groq"
+            case .mistral: return "Mistral"
+            case .together: return "Together"
+            case .fireworks: return "Fireworks"
+            case .perplexity: return "Perplexity"
+            case .custom: return "Custom (OpenAI-compatible)"
+            }
+        }
+        var kind: String { self == .anthropic ? "anthropic" : "openai" }
+        var discoveryPreset: String { self == .custom ? "generic" : rawValue }
+        var defaultBaseUrl: String {
+            switch self {
+            case .anthropic: return "https://api.anthropic.com"
+            case .openai: return "https://api.openai.com/v1"
+            case .gemini: return "https://generativelanguage.googleapis.com/v1beta/openai"
+            case .openrouter: return "https://openrouter.ai/api/v1"
+            case .deepseek: return "https://api.deepseek.com/v1"
+            case .kimi: return "https://api.moonshot.ai/v1"
+            case .minimax: return "https://api.minimax.io/v1"
+            case .alibaba: return "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+            case .xai: return "https://api.x.ai/v1"
+            case .groq: return "https://api.groq.com/openai/v1"
+            case .mistral: return "https://api.mistral.ai/v1"
+            case .together: return "https://api.together.xyz/v1"
+            case .fireworks: return "https://api.fireworks.ai/inference/v1"
+            case .perplexity: return "https://api.perplexity.ai"
+            case .custom: return ""
+            }
+        }
+    }
+
+    @State private var preset: Preset = .anthropic
+    @State private var customId = ""
+    @State private var endpointUrl = Preset.anthropic.defaultBaseUrl
+    @State private var apiKey = ""
+    @State private var saving = false
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Picker("Provider", selection: $preset) {
+                    ForEach(Preset.allCases) { p in
+                        Text(p.label).tag(p)
+                    }
+                }
+                .onChange(of: preset) { _, next in
+                    endpointUrl = next.defaultBaseUrl
+                }
+                if preset == .custom {
+                    TextField("Provider ID (e.g. my-proxy)", text: $customId)
+                        .autocorrectionDisabled()
+                }
+                TextField("Endpoint URL", text: $endpointUrl)
+                    .autocorrectionDisabled()
+                    #if os(iOS)
+                    .textContentType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .keyboardType(.URL)
+                    #endif
+                SecureField("API Key", text: $apiKey)
+                Text("Grouper will automatically discover and catalogue all chat models and prices at this endpoint.")
+                    .font(.caption)
+                    .foregroundStyle(Theme.text2)
+                if let error {
+                    Text(error).font(.caption).foregroundStyle(Theme.danger)
+                }
+            }
+            #if os(macOS)
+            .formStyle(.grouped)
+            #endif
+            .navigationTitle("Add API Key")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(saving ? "Cataloguing…" : "Save") {
+                        Task { await save() }
+                    }
+                    .disabled(saving || apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                              || (preset == .custom && customId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 440, minHeight: 320)
+        #endif
+    }
+
+    private func save() async {
+        saving = true
+        error = nil
+        let id = preset == .custom ? customId : preset.rawValue
+        do {
+            _ = try await model.saveProviderKey(
+                id: id,
+                kind: preset.kind,
+                preset: preset.discoveryPreset,
+                baseUrl: endpointUrl,
+                apiKey: apiKey
+            )
+            dismiss()
+        } catch {
+            self.error = error.localizedDescription
+        }
+        saving = false
     }
 }
 

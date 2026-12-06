@@ -1064,21 +1064,36 @@ final class AppModel: ObservableObject {
     }
 
     /// Save an API key for a provider, sync its models on the hub, and reload providers/models.
-    func saveProviderKey(id: String, kind: String, baseUrl: String?, apiKey: String) async throws {
+    @discardableResult
+    func saveProviderKey(id: String, kind: String, preset: String?, baseUrl: String?, apiKey: String) async throws -> String {
         guard let client else {
             throw HubClientError.hubOffline("Not connected to a hub.")
         }
         let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedBase = baseUrl?.trimmingCharacters(in: .whitespacesAndNewlines)
+        var opts: [String: JSONValue] = [:]
+        if let preset, !preset.isEmpty {
+            opts["preset"] = .string(preset)
+        }
         let config = ProviderConfig(
             id: id.trimmingCharacters(in: .whitespacesAndNewlines),
             kind: kind,
             baseUrl: trimmedBase?.isEmpty == false ? trimmedBase : nil,
-            apiKey: trimmedKey.isEmpty ? nil : trimmedKey
+            apiKey: trimmedKey.isEmpty ? nil : trimmedKey,
+            options: .object(opts)
         )
         _ = try await client.saveProvider(config)
-        _ = try? await client.syncProviderModels(id: config.id)
+        let syncResult = try? await client.syncProviderModels(id: config.id)
         await loadProviders()
+        if case .object(let obj) = syncResult {
+            if case .string(let err) = obj["error"], !err.isEmpty {
+                return "Key saved, but model sync failed: \(err)"
+            }
+            let added = if case .number(let n) = obj["added"] { Int(n) } else { 0 }
+            let updated = if case .number(let n) = obj["updated"] { Int(n) } else { 0 }
+            return "Catalogued \(config.id): \(added) added, \(updated) updated."
+        }
+        return "Saved \(config.id)."
     }
 
     /// Refresh subscription usage probes, providers, models, and device status from the hub.

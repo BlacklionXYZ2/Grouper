@@ -906,8 +906,8 @@ async fn probe_grok_with(
     }
 }
 
-/// Returns true if Antigravity has a non-empty local credential file on disk, so we never
-/// invoke `agy` (which can prompt for sign-in) when not signed in.
+/// Returns true if Antigravity has a local credential or completed-onboarding state file on disk,
+/// so we never invoke `agy` (which can prompt for sign-in) when not signed in.
 pub(crate) fn antigravity_has_local_credentials(home: Option<&Path>) -> bool {
     let base = match home.map(Path::to_path_buf).or_else(dirs::home_dir) {
         Some(h) => h,
@@ -921,7 +921,19 @@ pub(crate) fn antigravity_has_local_credentials(home: Option<&Path>) -> bool {
         base.join(".antigravity").join("credentials.json"),
         base.join(".config").join("antigravity").join("auth.json"),
     ];
-    files.iter().any(|p| std::fs::metadata(p).map(|m| m.is_file() && m.len() > 2).unwrap_or(false))
+    if files.iter().any(|p| std::fs::metadata(p).map(|m| m.is_file() && m.len() > 2).unwrap_or(false)) {
+        return true;
+    }
+    let state_files = [
+        base.join(".gemini").join("antigravity-cli").join("jetski_state.pbtxt"),
+        base.join(".gemini").join("antigravity").join("antigravity_state.pbtxt"),
+        base.join(".gemini").join("antigravity-ide").join("antigravity_state.pbtxt"),
+    ];
+    state_files.iter().any(|p| {
+        std::fs::read_to_string(p)
+            .map(|text| text.contains("completed_steps") || text.contains("installation_uuid"))
+            .unwrap_or(false)
+    })
 }
 
 async fn probe_antigravity(fetched_at: u64) -> UsageProbeEntry {

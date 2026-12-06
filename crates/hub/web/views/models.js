@@ -17,6 +17,24 @@ const PREFERS = ['cheapest', 'local', 'free'];
 const ROLES = ['orchestrator', 'standard', 'thread'];
 const COLLAPSED_KEY = 'grouper.models.collapsed';
 
+const PROVIDER_CATALOG = [
+  { id: 'anthropic', label: 'Anthropic', kind: 'anthropic', preset: 'anthropic', base_url: 'https://api.anthropic.com' },
+  { id: 'openai', label: 'OpenAI', kind: 'openai', preset: 'openai', base_url: 'https://api.openai.com/v1' },
+  { id: 'gemini', label: 'Google Gemini', kind: 'openai', preset: 'gemini', base_url: 'https://generativelanguage.googleapis.com/v1beta/openai' },
+  { id: 'openrouter', label: 'OpenRouter', kind: 'openai', preset: 'openrouter', base_url: 'https://openrouter.ai/api/v1' },
+  { id: 'deepseek', label: 'DeepSeek', kind: 'openai', preset: 'deepseek', base_url: 'https://api.deepseek.com/v1' },
+  { id: 'kimi', label: 'Kimi (Moonshot)', kind: 'openai', preset: 'kimi', base_url: 'https://api.moonshot.ai/v1' },
+  { id: 'minimax', label: 'MiniMax', kind: 'openai', preset: 'minimax', base_url: 'https://api.minimax.io/v1' },
+  { id: 'alibaba', label: 'Alibaba (Qwen)', kind: 'openai', preset: 'alibaba', base_url: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1' },
+  { id: 'xai', label: 'xAI (Grok)', kind: 'openai', preset: 'xai', base_url: 'https://api.x.ai/v1' },
+  { id: 'groq', label: 'Groq', kind: 'openai', preset: 'groq', base_url: 'https://api.groq.com/openai/v1' },
+  { id: 'mistral', label: 'Mistral', kind: 'openai', preset: 'mistral', base_url: 'https://api.mistral.ai/v1' },
+  { id: 'together', label: 'Together', kind: 'openai', preset: 'together', base_url: 'https://api.together.xyz/v1' },
+  { id: 'fireworks', label: 'Fireworks', kind: 'openai', preset: 'fireworks', base_url: 'https://api.fireworks.ai/inference/v1' },
+  { id: 'perplexity', label: 'Perplexity', kind: 'openai', preset: 'perplexity', base_url: 'https://api.perplexity.ai' },
+  { id: 'custom', label: 'Custom endpoint', kind: 'openai', preset: 'generic', base_url: '' },
+];
+
 function collapsedProviders() {
   try {
     const raw = JSON.parse(localStorage.getItem(COLLAPSED_KEY) || '[]');
@@ -388,15 +406,44 @@ export function renderModels(container, { id: targetId = null } = {}) {
     const keyLabel = provider ? (provider.has_key ? 'key set' : 'no key') : '';
     const add = admin && !group.unknown
       ? h(
-          'button',
-          {
-            class: 'btn btn-sm provider-add',
-            type: 'button',
-            'data-write': true,
-            'aria-label': `Add model for ${group.title}`,
-            onclick: () => focusImport(group.key),
-          },
-          'Add model',
+          'div',
+          { class: 'bar-actions' },
+          h(
+            'button',
+            {
+              class: 'btn btn-sm provider-add',
+              type: 'button',
+              'data-write': true,
+              'aria-label': `Sync models for ${group.title}`,
+              onclick: async (e) => {
+                const btn = e.currentTarget;
+                btn.disabled = true;
+                try {
+                  const res = await post(`/v1/providers/${enc(group.key)}/sync-models`, {});
+                  if (res?.error) toastError(new Error(res.error));
+                  else toast(`Synced ${group.title}: ${res?.added ?? 0} added, ${res?.updated ?? 0} updated.`);
+                  renderModelList();
+                } catch (err) {
+                  toastError(err);
+                } finally {
+                  btn.disabled = false;
+                }
+              },
+            },
+            icon('refresh'),
+            'Sync models',
+          ),
+          h(
+            'button',
+            {
+              class: 'btn btn-sm provider-add',
+              type: 'button',
+              'data-write': true,
+              'aria-label': `Add model for ${group.title}`,
+              onclick: () => focusImport(group.key),
+            },
+            'Add model',
+          ),
         )
       : null;
     const summaryId = `provider-summary-${group.key}`;
@@ -1082,7 +1129,7 @@ export function renderModels(container, { id: targetId = null } = {}) {
     return form;
   }
 
-  // ---- import
+  // ---- add API key & import
   async function renderImport() {
     if (!admin) {
       slots.import.hidden = true;
@@ -1090,6 +1137,93 @@ export function renderModels(container, { id: targetId = null } = {}) {
     }
     const apiProviders = (await ensureProviders()).filter((p) => p.kind !== 'harness');
     if (signal.aborted) return;
+
+    // 1. Add API Key & automatically catalogue all models + prices from the endpoint.
+    let selectedPreset = PROVIDER_CATALOG[0];
+    const keyStatus = h('div', { role: 'status', class: 'hint' });
+    const idInput = h('input', { class: 'input mono', name: 'id', required: true, value: selectedPreset.id });
+    const kindSelect = h(
+      'select',
+      { class: 'select', name: 'kind' },
+      h('option', { value: 'openai' }, 'openai (OpenAI-compatible)'),
+      h('option', { value: 'anthropic' }, 'anthropic'),
+    );
+    kindSelect.value = selectedPreset.kind;
+    const baseInput = h('input', { class: 'input mono', name: 'base_url', type: 'url', placeholder: 'https://api.example.com/v1', value: selectedPreset.base_url });
+    const apiKeyInput = h('input', { class: 'input mono', name: 'api_key', type: 'password', autocomplete: 'off', required: true, placeholder: 'Paste API key…' });
+
+    const presetButtons = PROVIDER_CATALOG.map((p) =>
+      h(
+        'button',
+        {
+          type: 'button',
+          class: ['btn', 'btn-sm', p.id === selectedPreset.id ? 'btn-primary' : ''],
+          onclick: () => {
+            selectedPreset = p;
+            idInput.value = p.id === 'custom' ? '' : p.id;
+            kindSelect.value = p.kind;
+            baseInput.value = p.base_url;
+            for (const btn of presetButtons) {
+              btn.classList.toggle('btn-primary', btn.dataset.presetId === p.id);
+            }
+            if (p.id === 'custom') idInput.focus();
+            else apiKeyInput.focus();
+          },
+          dataset: { presetId: p.id },
+        },
+        p.label,
+      ),
+    );
+
+    const keyForm = h(
+      'form',
+      {
+        class: 'card card-pad stack',
+        onsubmit: async (e) => {
+          e.preventDefault();
+          const pid = idInput.value.trim();
+          const kind = kindSelect.value;
+          const base_url = baseInput.value.trim() || null;
+          const api_key = apiKeyInput.value.trim();
+          if (!pid || !api_key) return;
+          keyStatus.textContent = `Saving ${pid} and cataloguing models…`;
+          try {
+            await put(`/v1/providers/${enc(pid)}`, {
+              id: pid,
+              kind,
+              base_url,
+              api_key,
+              options: { preset: selectedPreset.preset },
+            });
+            const sync = await post(`/v1/providers/${enc(pid)}/sync-models`, {});
+            if (sync?.error) {
+              keyStatus.textContent = `Key saved, but model sync failed: ${sync.error}`;
+            } else {
+              keyStatus.textContent = `Catalogued ${pid}: ${sync?.added ?? 0} added, ${sync?.updated ?? 0} updated.`;
+            }
+            apiKeyInput.value = '';
+            providersLoaded = false;
+            await ensureProviders();
+            renderModelList();
+            renderImport();
+          } catch (err) {
+            keyStatus.textContent = describe(err);
+          }
+        },
+      },
+      h('div', { class: 'field-label' }, 'Choose a provider'),
+      h('div', { class: 'bar-actions', style: 'flex-wrap:wrap' }, presetButtons),
+      h(
+        'div',
+        { class: 'row-form' },
+        h('label', { class: 'field' }, h('span', null, 'Provider ID'), idInput),
+        h('label', { class: 'field' }, h('span', null, 'API format'), kindSelect),
+        h('label', { class: 'field' }, h('span', null, 'Endpoint URL'), baseInput),
+        h('label', { class: 'field' }, h('span', null, 'API key'), apiKeyInput),
+      ),
+      h('div', null, h('button', { class: 'btn btn-primary', type: 'submit', 'data-write': true }, icon('plus'), 'Save & catalogue models'), ' ', keyStatus),
+    );
+
     const status = h('div', { role: 'status', class: 'hint' });
     const form = h(
       'form',
@@ -1137,7 +1271,15 @@ export function renderModels(container, { id: targetId = null } = {}) {
       ),
       h('div', null, h('button', { class: 'btn btn-primary', type: 'submit', 'data-write': true }, 'Import'), ' ', status),
     );
-    setChildren(slots.import, head('m-import', 'Import from a catalog'), h('p', { class: 'section-note' }, 'Fills prices, context and modalities from the provider’s catalog (OpenRouter), and drafts use cases for you to accept.'), form);
+    setChildren(
+      slots.import,
+      head('m-add-key', 'Add API key'),
+      h('p', { class: 'section-note' }, 'Pick a provider or enter a custom OpenAI-compatible endpoint and paste your key. Grouper automatically catalogues all chat models and prices found at that endpoint.'),
+      keyForm,
+      head('m-import', 'Import a single model'),
+      h('p', { class: 'section-note' }, 'Optional: manually import a single model from OpenRouter and draft use cases.'),
+      form,
+    );
   }
 
   const narrowMq = matchMedia('(max-width: 760px)');

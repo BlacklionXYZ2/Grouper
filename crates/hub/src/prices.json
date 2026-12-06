@@ -463,5 +463,139 @@
     "context_window": 128000,
     "tools": true,
     "rank": 33
+  },
+  "kimi-k2": {
+    "input": 0.6,
+    "output": 2.5,
+    "cache_read": 0.15,
+    "context_window": 131072,
+    "tools": true,
+    "rank": 29
+  },
+  "moonshot-v1-128k": {
+    "input": 0.84,
+    "output": 0.84,
+    "context_window": 131072,
+    "tools": true,
+    "rank": 60
+  },
+  "moonshot-v1-32k": {
+    "input": 0.34,
+    "output": 0.34,
+    "context_window": 32768,
+    "tools": true,
+    "rank": 62
+  },
+  "moonshot-v1-8k": {
+    "input": 0.17,
+    "output": 0.17,
+    "context_window": 8192,
+    "tools": true,
+    "rank": 65
+  },
+  "minimax-m1": {
+    "input": 0.4,
+    "output": 2.2,
+    "context_window": 1000000,
+    "tools": true,
+    "rank": 35
+  },
+  "minimax-text-01": {
+    "input": 0.2,
+    "output": 1.1,
+    "context_window": 1000000,
+    "tools": true,
+    "rank": 46
+  },
+  "qwen3": {
+    "input": 0.4,
+    "output": 1.6,
+    "context_window": 131072,
+    "tools": true,
+    "rank": 34
+  },
+  "qwen-max": {
+    "input": 1.6,
+    "output": 6.4,
+    "context_window": 32768,
+    "tools": true,
+    "rank": 30
+  },
+  "qwen-plus": {
+    "input": 0.4,
+    "output": 1.2,
+    "context_window": 131072,
+    "tools": true,
+    "rank": 44
+  },
+  "qwen-turbo": {
+    "input": 0.05,
+    "output": 0.2,
+    "context_window": 1000000,
+    "tools": true,
+    "rank": 58
+  },
+  "qwen2.5": {
+    "input": 0.35,
+    "output": 1.4,
+    "context_window": 131072,
+    "tools": true,
+    "rank": 48
+  },
+  "qwq": {
+    "input": 0.18,
+    "output": 0.6,
+    "context_window": 131072,
+    "tools": true,
+    "rank": 45
+  },
+  "mistral-large": {
+    "input": 2.0,
+    "output": 6.0,
+    "context_window": 131072,
+    "tools": true,
+    "rank": 32
+  },
+  "mistral-medium": {
+    "input": 0.4,
+    "output": 2.0,
+    "context_window": 131072,
+    "tools": true,
+    "rank": 42
+  },
+  "mistral-small": {
+    "input": 0.1,
+    "output": 0.3,
+    "context_window": 131072,
+    "tools": true,
+    "rank": 56
+  },
+  "codestral": {
+    "input": 0.3,
+    "output": 0.9,
+    "context_window": 256000,
+    "tools": true,
+    "rank": 40
+  },
+  "devstral": {
+    "input": 0.4,
+    "output": 2.0,
+    "context_window": 131072,
+    "tools": true,
+    "rank": 38
+  },
+  "sonar-pro": {
+    "input": 3.0,
+    "output": 15.0,
+    "context_window": 200000,
+    "tools": false,
+    "rank": 37
+  },
+  "sonar": {
+    "input": 1.0,
+    "output": 1.0,
+    "context_window": 128000,
+    "tools": false,
+    "rank": 52
   }
 }

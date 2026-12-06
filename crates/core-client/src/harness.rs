@@ -518,7 +518,15 @@ fn check_sign_in(def: &HarnessDef, opts: &ScanOptions, _bin_path: &Path) -> Harn
                 home.join(".antigravity").join("credentials.json"),
                 home.join(".config").join("antigravity").join("auth.json"),
             ];
-            check_json_credential_files(&files, opts.now)
+            let state = check_json_credential_files(&files, opts.now);
+            if state != HarnessSignIn::NotSignedIn {
+                return state;
+            }
+            if usage_probes::antigravity_has_local_credentials(Some(home)) {
+                HarnessSignIn::SignedIn
+            } else {
+                HarnessSignIn::NotSignedIn
+            }
         }
         "grok" => {
             if opts.include_system_dirs

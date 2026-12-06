@@ -54,6 +54,15 @@ pub enum Preset {
     Xai,
     #[serde(rename = "deepseek")]
     DeepSeek,
+    Kimi,
+    #[serde(rename = "minimax")]
+    MiniMax,
+    Alibaba,
+    Groq,
+    Mistral,
+    Together,
+    Fireworks,
+    Perplexity,
     Generic,
 }
 
@@ -67,6 +76,14 @@ impl Preset {
             Self::Gemini => "gemini",
             Self::Xai => "xai",
             Self::DeepSeek => "deepseek",
+            Self::Kimi => "kimi",
+            Self::MiniMax => "minimax",
+            Self::Alibaba => "alibaba",
+            Self::Groq => "groq",
+            Self::Mistral => "mistral",
+            Self::Together => "together",
+            Self::Fireworks => "fireworks",
+            Self::Perplexity => "perplexity",
             Self::Generic => "generic",
         }
     }
@@ -80,6 +97,14 @@ impl Preset {
             Self::Gemini => Some("https://generativelanguage.googleapis.com/v1beta/openai"),
             Self::Xai => Some("https://api.x.ai/v1"),
             Self::DeepSeek => Some("https://api.deepseek.com/v1"),
+            Self::Kimi => Some("https://api.moonshot.ai/v1"),
+            Self::MiniMax => Some("https://api.minimax.io/v1"),
+            Self::Alibaba => Some("https://dashscope-intl.aliyuncs.com/compatible-mode/v1"),
+            Self::Groq => Some("https://api.groq.com/openai/v1"),
+            Self::Mistral => Some("https://api.mistral.ai/v1"),
+            Self::Together => Some("https://api.together.xyz/v1"),
+            Self::Fireworks => Some("https://api.fireworks.ai/inference/v1"),
+            Self::Perplexity => Some("https://api.perplexity.ai"),
             Self::Generic => None,
         }
     }
@@ -101,6 +126,14 @@ impl Preset {
                 "generativelanguage.googleapis.com" => Self::Gemini,
                 "api.x.ai" => Self::Xai,
                 "api.deepseek.com" => Self::DeepSeek,
+                "api.moonshot.ai" | "api.moonshot.cn" => Self::Kimi,
+                "api.minimax.io" | "api.minimaxi.chat" => Self::MiniMax,
+                "dashscope-intl.aliyuncs.com" | "dashscope.aliyuncs.com" => Self::Alibaba,
+                "api.groq.com" => Self::Groq,
+                "api.mistral.ai" => Self::Mistral,
+                "api.together.xyz" => Self::Together,
+                "api.fireworks.ai" => Self::Fireworks,
+                "api.perplexity.ai" => Self::Perplexity,
                 _ => Self::Generic,
             };
         }
@@ -119,6 +152,14 @@ impl FromStr for Preset {
             "gemini" | "google" | "google_gemini" => Ok(Self::Gemini),
             "xai" | "x.ai" | "grok" => Ok(Self::Xai),
             "deepseek" | "deep_seek" => Ok(Self::DeepSeek),
+            "kimi" | "moonshot" => Ok(Self::Kimi),
+            "minimax" => Ok(Self::MiniMax),
+            "alibaba" | "qwen" | "dashscope" => Ok(Self::Alibaba),
+            "groq" => Ok(Self::Groq),
+            "mistral" => Ok(Self::Mistral),
+            "together" => Ok(Self::Together),
+            "fireworks" => Ok(Self::Fireworks),
+            "perplexity" => Ok(Self::Perplexity),
             "generic" => Ok(Self::Generic),
             other => bail!("unknown discovery preset {other:?}"),
         }
@@ -262,6 +303,14 @@ pub async fn discover_detailed(
         Preset::Gemini => fetch_gemini(&client, &base, key).await?,
         Preset::Xai => fetch_xai(&client, &base, key).await?,
         Preset::DeepSeek => fetch_openai_like(&client, &base, key, "DeepSeek").await?,
+        Preset::Kimi => fetch_openai_like(&client, &base, key, "Kimi").await?,
+        Preset::MiniMax => fetch_openai_like(&client, &base, key, "MiniMax").await?,
+        Preset::Alibaba => fetch_openai_like(&client, &base, key, "Alibaba").await?,
+        Preset::Groq => fetch_openai_like(&client, &base, key, "Groq").await?,
+        Preset::Mistral => fetch_openai_like(&client, &base, key, "Mistral").await?,
+        Preset::Together => fetch_openai_like(&client, &base, key, "Together").await?,
+        Preset::Fireworks => fetch_openai_like(&client, &base, key, "Fireworks").await?,
+        Preset::Perplexity => fetch_openai_like(&client, &base, key, "Perplexity").await?,
         Preset::Generic => fetch_generic(&client, &base, key).await?,
     };
 
