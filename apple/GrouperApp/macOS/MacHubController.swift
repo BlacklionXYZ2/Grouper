@@ -69,4 +69,34 @@ final class MacHubController: ObservableObject {
             }
         }
     }
+
+    /// Stops any running embedded hub and archives the local hub data directory so a fresh
+    /// hub can be started and force-claimed on the relay without conflicting with stale state.
+    func forceResetLocalData() async throws {
+        let current = hub
+        hub = nil
+        running = false
+        localURL = nil
+        hostLocally = false
+        statusText = "Resetting"
+        if let current {
+            await Task.detached(priority: .userInitiated) {
+                current.stop()
+            }.value
+        }
+        let fm = FileManager.default
+        let appSupport = try fm.url(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask,
+            appropriateFor: nil,
+            create: true
+        )
+        let dir = appSupport.appendingPathComponent("Grouper/hub", isDirectory: true)
+        if fm.fileExists(atPath: dir.path) {
+            let stamp = Int(Date().timeIntervalSince1970)
+            let backup = appSupport.appendingPathComponent("Grouper/hub.pre-force-move-\(stamp)", isDirectory: true)
+            try fm.moveItem(at: dir, to: backup)
+        }
+        statusText = "Off"
+    }
 }

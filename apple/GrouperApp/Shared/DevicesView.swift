@@ -11,6 +11,14 @@ struct DevicesView: View {
     var body: some View {
         NavigationStack(path: $path) {
             List {
+                if let error = model.errorMessage, !error.isEmpty {
+                    Section {
+                        ErrorBanner(message: error)
+                    }
+                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                    .listRowBackground(Color.clear)
+                }
+
                 if let replaced = moveStore.replacedInfo {
                     Section {
                         HubReplacedCard(
@@ -500,6 +508,7 @@ private struct HubBadge: View {
 
 private struct HubSummaryCard: View {
     @EnvironmentObject private var model: AppModel
+    @State private var confirmForceMove = false
     let hubInstall: InstallDevice?
     let hubIdentity: HubIdentity?
     let hubSince: UInt64?
@@ -559,16 +568,28 @@ private struct HubSummaryCard: View {
             #if os(macOS)
             if !online || !moveAPIAvailable || !model.hostingLocalHub {
                 Button {
-                    Task { await model.hostHubOnThisMacAndSignIn() }
+                    confirmForceMove = true
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "desktopcomputer")
-                            .accessibilityHidden(true)
-                        Text("Take over as hub on this Mac")
+                        if model.googleBusy {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "desktopcomputer")
+                                .accessibilityHidden(true)
+                        }
+                        Text(model.googleBusy ? "Moving hub here…" : "Force move hub to this Mac (desync)")
                     }
                 }
                 .buttonStyle(GrouperActionButtonStyle(kind: !online ? .primary : .outline))
                 .disabled(model.googleBusy || moving)
+                .alert("Force move hub to this Mac?", isPresented: $confirmForceMove) {
+                    Button("Force move here", role: .destructive) {
+                        Task { await model.forceMoveHubToThisMac() }
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("This starts a fresh hub on this Mac and immediately replaces the old hub at grouper.clockmillbarn.uk without waiting to sync with it. Any unsynced chats or settings only on the unreachable hub will not be copied.")
+                }
             }
             #endif
         }
@@ -774,6 +795,7 @@ private struct ChangeHubSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var selectedTargetId: String?
     @State private var showingProgress = false
+    @State private var confirmForceMove = false
 
     var body: some View {
         NavigationStack {
@@ -825,18 +847,22 @@ private struct ChangeHubSheet: View {
 
     private var installPickerList: some View {
         List {
-            if !model.online {
-                Section("Offline hub move") {
+            if let error = model.errorMessage, !error.isEmpty {
+                Section {
+                    ErrorBanner(message: error)
+                }
+                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                .listRowBackground(Color.clear)
+            }
+            if !model.online || moveStore.actionError != nil || moveStore.moveStatus.state == .rolledBack {
+                Section("Force move hub (desync)") {
                     #if os(macOS)
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("Your current hub is offline. Move the hub to this Mac now — it will take over immediately and sync automatically when the old hub comes back online. Removing either device cancels the pending sync.")
+                        Text("If your current hub is unreachable or syncing fails, you can force-move the hub to this Mac immediately. It will replace the old hub on grouper.clockmillbarn.uk without waiting to sync.")
                             .font(.callout)
                             .foregroundStyle(Theme.text2)
                         Button {
-                            Task {
-                                await model.hostHubOnThisMacAndSignIn()
-                                if model.hostingLocalHub { dismiss() }
-                            }
+                            confirmForceMove = true
                         } label: {
                             HStack(spacing: 6) {
                                 if model.googleBusy {
@@ -844,16 +870,27 @@ private struct ChangeHubSheet: View {
                                 } else {
                                     Image(systemName: "desktopcomputer")
                                 }
-                                Text(model.googleBusy ? "Moving hub here…" : "Move hub to this Mac")
+                                Text(model.googleBusy ? "Moving hub here…" : "Force move hub to this Mac (desync)")
                             }
                         }
                         .buttonStyle(GrouperActionButtonStyle(kind: .primary))
                         .disabled(model.googleBusy)
+                        .alert("Force move hub to this Mac?", isPresented: $confirmForceMove) {
+                            Button("Force move here", role: .destructive) {
+                                Task {
+                                    await model.forceMoveHubToThisMac()
+                                    if model.hostingLocalHub && model.errorMessage == nil { dismiss() }
+                                }
+                            }
+                            Button("Cancel", role: .cancel) {}
+                        } message: {
+                            Text("This archives any stale local hub data, starts a fresh hub on this Mac, and immediately replaces the old hub without syncing.")
+                        }
                     }
                     .padding(.vertical, 4)
                     .listRowBackground(Theme.surface)
                     #else
-                    Text("Your current hub is offline. Open Grouper on the Mac or PC you want to become the new hub and choose Change hub → Move hub here; it will sync when the old hub comes back online.")
+                    Text("Your current hub is unreachable. Open Grouper on the Mac or Windows PC you want to become the new hub and choose Force move hub here (desync).")
                         .font(.callout)
                         .foregroundStyle(Theme.text2)
                         .listRowBackground(Theme.surface)

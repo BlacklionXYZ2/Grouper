@@ -102,6 +102,24 @@ export function renderDevices(container, { id }) {
 
 function renderList(container) {
   const body = h('div', { class: 'view-body' });
+  const hasTauri = Boolean(window.__TAURI_INTERNALS__?.invoke);
+  async function forceMoveHere() {
+    const ok = await confirmAction({
+      title: 'Force move hub to this PC?',
+      body: 'This archives any stale local hub data, starts a fresh hub on this PC, and immediately replaces the old hub at grouper.clockmillbarn.uk without waiting to sync with it. Unsynced data on the unreachable hub will not be copied.',
+      confirmLabel: 'Force move here',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      toast('Force-moving hub to this PC…');
+      await window.__TAURI_INTERNALS__.invoke('force_move_hub_here', {});
+      toast('Hub moved to this PC.');
+    } catch (err) {
+      toastError(err instanceof Error ? err : new Error(String(err)));
+    }
+  }
+
   const changeHubBtn = isAdmin()
     ? h(
         'button',
@@ -109,10 +127,10 @@ function renderList(container) {
           id: 'change-hub-btn',
           class: 'btn btn-sm',
           type: 'button',
-          disabled: !store.online && store.everOnline,
-          onclick: () => openChangeHubSheet(),
+          disabled: !store.online && store.everOnline && !hasTauri,
+          onclick: () => (!store.online && hasTauri ? forceMoveHere() : openChangeHubSheet()),
         },
-        'Change hub…',
+        !store.online && hasTauri ? 'Force move hub here (desync)' : 'Change hub…',
       )
     : null;
   container.append(
@@ -950,7 +968,17 @@ function renderList(container) {
       setChildren(
         body,
         owner?.email ? h('p', { class: 'devices-owner' }, icon('shield'), h('span', null, 'Linked to ', h('strong', null, owner.email))) : null,
-        !store.online && store.everOnline ? h('div', { class: 'banner warn' }, icon('offline'), `Offline. This list is from ${ago(store.devicesAt / 1000)}.`) : null,
+        !store.online && store.everOnline
+          ? h(
+              'div',
+              { class: 'banner warn' },
+              icon('offline'),
+              h('span', { class: 'grow' }, `Offline. This list is from ${ago(store.devicesAt / 1000)}.`),
+              hasTauri
+                ? h('button', { class: 'btn btn-sm btn-primary', type: 'button', 'data-offline-ok': '1', onclick: () => forceMoveHere() }, 'Force move hub here (desync)')
+                : null,
+            )
+          : null,
         renderPendingResumeBanner(),
         renderHubCard(),
         !realDevices.length

@@ -166,9 +166,10 @@ final class AppModel: ObservableObject {
     @Published var hostingLocalHub = false
     /// Shown in the root banner when signed in to the relay while the hub is offline.
     @Published private(set) var hubOfflineNotice: String?
-    /// Hooks wired by the macOS app to start and claim the in-process Rust hub. Nil on iOS.
+    /// Hooks wired by the macOS app to start, claim, and reset the in-process Rust hub. Nil on iOS.
     var onStartLocalHub: (@MainActor (_ installId: String?) async throws -> String)?
     var onClaimLocalHub: (@MainActor (_ idToken: String, _ deviceName: String?, _ installId: String?) async throws -> (token: String, deviceName: String))?
+    var onForceResetLocalHub: (@MainActor () async throws -> Void)?
 
     private static let recentsKey = "grouper.paletteRecents"
     /// The hub the saved device token belongs to, and the name it was registered under.
@@ -629,10 +630,24 @@ final class AppModel: ObservableObject {
         guard !googleBusy else { return }
         googleBusy = true
         defer { googleBusy = false }
-        await hostHubOnThisMacWithOAuth(oauth)
+        await hostHubOnThisMacWithOAuth(oauth, forceDesync: false)
     }
 
-    private func hostHubOnThisMacWithOAuth(_ oauth: GoogleOAuth) async {
+    /// Force-move the hub to this Mac without waiting to sync with an unreachable old hub:
+    /// archives any stale local hub DB, starts a fresh hub, claims it with Google Sign-In,
+    /// and unconditionally re-links it to the relay domain so it replaces the old hub immediately.
+    func forceMoveHubToThisMac() async {
+        guard let oauth = GoogleSignIn.oauth else {
+            errorMessage = "Google sign-in isn't configured in this build."
+            return
+        }
+        guard !googleBusy else { return }
+        googleBusy = true
+        defer { googleBusy = false }
+        await hostHubOnThisMacWithOAuth(oauth, forceDesync: true)
+    }
+
+    private func hostHubOnThisMacWithOAuth(_ oauth: GoogleOAuth, forceDesync: Bool = false) async {
         guard let startLocal = onStartLocalHub, let claimLocal = onClaimLocalHub else {
             errorMessage = "Local hub hosting is only available on macOS."
             return
@@ -640,6 +655,9 @@ final class AppModel: ObservableObject {
         errorMessage = nil
         refusedDifferentAccount = false
         do {
+            if forceDesync, let resetLocal = onForceResetLocalHub {
+                try await resetLocal()
+            }
             let localURL = try await startLocal(AppInstall.id)
             let nonceBytes = (0..<16).map { _ in UInt8.random(in: 0...255) }
             let nonce = nonceBytes.map { String(format: "%02x", $0) }.joined()
@@ -651,14 +669,16 @@ final class AppModel: ObservableObject {
 
             // Link the embedded local hub to the relay domain so it tunnels through
             // `HubAddress.defaultAddress` instead of switching `hubURL` to a loopback port.
+            // On force-desync (or whenever the relay tunnel isn't connected), unconditionally
+            // re-claim on the relay so the old hub is replaced immediately.
             let localClient = try HubClient(baseURL: localURL, token: claimed.token)
             let relayState = try? await localClient.hubRelayState()
-            if relayState?.linked != true {
+            if forceDesync || relayState?.linked != true || relayState?.status != "connected" {
                 let rNonce = try await localClient.hubRelayNonce()
                 let relayIdToken = try await GoogleSignIn.idToken(oauth: oauth, nonce: RelayNonce.hashed(rNonce.nonce))
                 _ = try await localClient.linkHubRelay(idToken: relayIdToken, relayNonce: rNonce.nonce)
             }
-            if relayToken(for: HubAddress.defaultAddress) == nil {
+            if forceDesync || relayToken(for: HubAddress.defaultAddress) == nil {
                 _ = try? await signInToRelay(hub: HubAddress.defaultAddress, oauth: oauth)
             }
 
@@ -671,7 +691,7 @@ final class AppModel: ObservableObject {
             hubOfflineNotice = nil
 
             // Give the embedded hub a moment to bring up its outbound tunnel to the relay.
-            for _ in 0..<6 {
+            for _ in 0..<8 {
                 if (try? await localClient.hubRelayState().status) == "connected" { break }
                 try? await Task.sleep(for: .milliseconds(500))
             }
@@ -1061,6 +1081,15 @@ final class AppModel: ObservableObject {
             }
             return true
         } catch {
+            if let hubErr = error as? HubClientError {
+                switch hubErr {
+                case .hubOffline, .transport:
+                    online = false
+                    hubOfflineNotice = hubErr.localizedDescription
+                default:
+                    break
+                }
+            }
             errorMessage = error.localizedDescription
             return false
         }

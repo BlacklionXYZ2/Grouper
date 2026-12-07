@@ -824,9 +824,9 @@ async fn connect_once(
     let _stop_threads = StopOnDisconnect(threads.clone());
     // This device's MCP server; the hub is its client.
     let enabled_harnesses = if config.usage_probes {
-        config.usage_probe_providers.clone().unwrap_or_default()
+        config.usage_probe_providers.clone()
     } else {
-        Vec::new()
+        Some(Vec::new())
     };
     let mcp = ServerSession::start(
         DeviceServer::new(config, handler.clone(), host.clone(), folders.clone()),

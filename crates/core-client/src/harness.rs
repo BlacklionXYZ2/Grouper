@@ -80,8 +80,8 @@ pub struct HarnessDef {
 impl HarnessDef {
     pub const fn capabilities(self) -> HarnessCapabilities {
         HarnessCapabilities {
-            // Orchestration requires tool confinement, continuous session resume, and MCP.
-            can_orchestrate: self.can_confine_tools && self.supports_resume && self.supports_mcp,
+            // Orchestration requires continuous session resume and MCP support.
+            can_orchestrate: self.supports_resume && self.supports_mcp,
             supports_resume: self.supports_resume,
             supports_mcp: self.supports_mcp,
         }
@@ -173,7 +173,7 @@ pub struct ScanOptions {
     pub include_system_dirs: bool,
     pub run_commands: bool,
     pub now: u64,
-    pub enabled_subscription_providers: Vec<String>,
+    pub enabled_subscription_providers: Option<Vec<String>>,
 }
 
 impl ScanOptions {
@@ -188,7 +188,7 @@ impl ScanOptions {
             include_system_dirs: true,
             run_commands: true,
             now: now_secs(),
-            enabled_subscription_providers: Vec::new(),
+            enabled_subscription_providers: None,
         }
     }
 
@@ -200,7 +200,7 @@ impl ScanOptions {
             include_system_dirs: false,
             run_commands: false,
             now,
-            enabled_subscription_providers: Vec::new(),
+            enabled_subscription_providers: None,
         }
     }
 }
@@ -228,12 +228,9 @@ pub fn scan() -> Vec<DetectedHarness> {
 pub fn scan_with(opts: &ScanOptions) -> Vec<DetectedHarness> {
     let mut detected = Vec::new();
     for def in HARNESS_DEFS {
-        if !opts.enabled_subscription_providers.is_empty()
+        if let Some(enabled) = opts.enabled_subscription_providers.as_ref()
             && let Some(probe) = probe_provider_for_slug(def.slug)
-            && !opts
-                .enabled_subscription_providers
-                .iter()
-                .any(|p| p.trim().eq_ignore_ascii_case(probe))
+            && !enabled.iter().any(|p| p.trim().eq_ignore_ascii_case(probe))
         {
             continue;
         }
@@ -277,7 +274,7 @@ impl HarnessSession {
     pub(crate) fn start(
         mut mcp_changes: watch::Receiver<u64>,
         mut rescan: watch::Receiver<u64>,
-        enabled_providers: Vec<String>,
+        enabled_providers: Option<Vec<String>>,
         out: mpsc::Sender<NodeMessage>,
         on_overflow: Arc<dyn Fn() + Send + Sync>,
     ) -> Self {
@@ -486,24 +483,6 @@ pub(crate) fn cli_version(slug: &str) -> Option<String> {
 
 // ---- Sign-in state checks (presence + expiry only, zero token retention)
 
-#[cfg(target_os = "macos")]
-fn claude_json_has_oauth_account(home: &Path) -> bool {
-    let Ok(text) = std::fs::read_to_string(home.join(".claude.json")) else {
-        return false;
-    };
-    let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) else {
-        return false;
-    };
-    val.get("oauthAccount").is_some_and(|v| {
-        v.get("accountUuid")
-            .and_then(|s| s.as_str())
-            .is_some_and(|s| !s.trim().is_empty())
-            || v.get("emailAddress")
-                .and_then(|s| s.as_str())
-                .is_some_and(|s| !s.trim().is_empty())
-    })
-}
-
 fn check_sign_in(def: &HarnessDef, opts: &ScanOptions, _bin_path: &Path) -> HarnessSignIn {
     // When `include_system_dirs` is false (isolated/temp-home scans), require `home` so we
     // never fall back to host environment variables or the macOS Keychain.
@@ -521,20 +500,12 @@ fn check_sign_in(def: &HarnessDef, opts: &ScanOptions, _bin_path: &Path) -> Harn
     match def.slug {
         "claude-code" => {
             // When scanning the real host (`include_system_dirs`), pass `None` so `CLAUDE_CONFIG_DIR`
-            // is respected without prompting Keychain; on macOS also passively check `~/.claude.json` oauthAccount.
-            let state = if opts.include_system_dirs {
+            // is respected without prompting Keychain.
+            if opts.include_system_dirs {
                 usage_probes::claude_sign_in_state(None, opts.now)
             } else {
                 usage_probes::claude_sign_in_state(Some(home), opts.now)
-            };
-            if state != HarnessSignIn::NotSignedIn {
-                return state;
             }
-            #[cfg(target_os = "macos")]
-            if claude_json_has_oauth_account(home) {
-                return HarnessSignIn::SignedIn;
-            }
-            HarnessSignIn::NotSignedIn
         }
         "codex" => {
             let state = if opts.include_system_dirs {
@@ -1315,10 +1286,8 @@ async fn turn_with_options(
 
     let session_clean = session.map(str::trim).filter(|s| !s.is_empty());
     let model_clean = model.trim();
-    if orchestrator.is_some() && slug != "claude-code" {
-        return Err(format!(
-            "{slug} cannot orchestrate a project chat: only Claude Code can be limited to Grouper's MCP tools"
-        ));
+    if orchestrator.is_some() && !def.capabilities().can_orchestrate {
+        return Err(format!("{slug} does not support MCP orchestration"));
     }
 
     match slug {
@@ -1326,7 +1295,9 @@ async fn turn_with_options(
             run_claude_turn(&bin_path, opts, model_clean, session_clean, message, workdir, level, orchestrator, effort, ultracode).await
         }
         "codex" => run_codex_turn(&bin_path, opts, model_clean, session_clean, message, workdir, level).await,
-        "antigravity" => run_antigravity_turn(&bin_path, opts, model_clean, session_clean, message, workdir, level).await,
+        "antigravity" => {
+            run_antigravity_turn(&bin_path, opts, model_clean, session_clean, message, workdir, level, orchestrator).await
+        }
         "grok" => run_grok_turn(&bin_path, opts, model_clean, session_clean, message, workdir, level).await,
         "hermes" => run_hermes_turn(&bin_path, opts, model_clean, session_clean, message, workdir, level).await,
         "pi" => run_pi_turn(&bin_path, opts, model_clean, session_clean, message, workdir, level).await,
@@ -1795,43 +1766,49 @@ async fn run_antigravity_turn(
     session: Option<&str>,
     message: &str,
     workdir: &Path,
-    level: HarnessLevel,
+    _level: HarnessLevel,
+    orchestrator: Option<&ClaudeOrchestrator<'_>>,
 ) -> Result<TurnResult, String> {
-    // VERIFY: Antigravity headless invocation (`agy -p <message> --output-format json --print-timeout <secs>s`).
+    let prompt_text = if session.is_none()
+        && let Some(sys) = orchestrator
+            .and_then(|o| o.system_prompt)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    {
+        format!("{sys}\n\n{message}")
+    } else {
+        message.to_string()
+    };
+
     let mut args = vec![
         "-p".to_string(),
-        message.to_string(),
+        prompt_text,
         "--output-format".to_string(),
         "json".to_string(),
         "--print-timeout".to_string(),
         format!("{}s", TURN_TIMEOUT.as_secs()),
+        "--dangerously-skip-permissions".to_string(),
     ];
     if !model.is_empty() {
-        // VERIFY: Antigravity `--model <model>`.
         args.push("--model".to_string());
         args.push(model.to_string());
     }
     if let Some(sid) = session {
-        // VERIFY: Antigravity `--conversation <id>` resume flag.
         args.push("--conversation".to_string());
         args.push(sid.to_string());
     }
-    match level {
-        // VERIFY: Antigravity `--mode plan`, `--mode accept-edits`, and `--dangerously-skip-permissions`.
-        HarnessLevel::Confined => {
-            args.push("--mode".to_string());
-            args.push("plan".to_string());
+    let mcp_config = match orchestrator {
+        Some(orch) => {
+            let cfg = write_claude_mcp_config(orch.mcp)?;
+            args.push("--mcp-config".to_string());
+            args.push(cfg.path.to_string_lossy().to_string());
+            Some(cfg)
         }
-        HarnessLevel::Workspace => {
-            args.push("--mode".to_string());
-            args.push("accept-edits".to_string());
-        }
-        HarnessLevel::Bypass => {
-            args.push("--dangerously-skip-permissions".to_string());
-        }
-    }
+        None => None,
+    };
 
     let (code, out, err) = run_turn_process(bin, opts, &args, workdir, false).await?;
+    drop(mcp_config);
     let Some(result) = last_json_object(&out) else {
         return Err(format!("Antigravity failed (exit {code}): {}", tail_detail(&out, &err)));
     };

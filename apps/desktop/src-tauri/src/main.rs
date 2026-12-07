@@ -180,6 +180,29 @@ fn setup(state: State<'_, DesktopState>) -> SetupStateView {
 }
 
 #[tauri::command]
+async fn force_move_hub_here(
+    app: AppHandle,
+    state: State<'_, DesktopState>,
+) -> std::result::Result<(), String> {
+    if let Some(prev_node) = state.take_node() {
+        prev_node.stop().await;
+    }
+    if let Some(prev_hub) = state.take_hub() {
+        prev_hub.stop().await;
+    }
+    let hub_dir = hub_data_dir(state.data_dir());
+    if hub_dir.exists() {
+        let backup = state
+            .data_dir()
+            .join(format!("hub.pre-force-move-{}", hub::db::now()));
+        let _ = std::fs::rename(&hub_dir, &backup);
+    }
+    apply_choice(&app, &state, HostMode::ThisComputer, None, true)
+        .await
+        .map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
 async fn choose(
     app: AppHandle,
     state: State<'_, DesktopState>,
@@ -816,7 +839,7 @@ fn main() {
         }))
         .plugin(autostart::plugin())
         .plugin(tauri_plugin_notification::init())
-        .invoke_handler(tauri::generate_handler![setup, choose])
+        .invoke_handler(tauri::generate_handler![setup, choose, force_move_hub_here])
         .setup(|app| {
             let data_dir = app_data_dir()?;
             std::fs::create_dir_all(&data_dir)

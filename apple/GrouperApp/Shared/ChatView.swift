@@ -21,6 +21,13 @@ struct ChatView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
                     if !model.online { offlineBanner }
+                    if let error = model.errorMessage, !error.isEmpty {
+                        HStack(alignment: .firstTextBaseline) {
+                            ErrorBanner(message: error)
+                            Button("Dismiss") { model.errorMessage = nil }
+                                .font(.callout).buttonStyle(.borderless).foregroundStyle(Theme.accent)
+                        }
+                    }
                     if let notice = visibleNotice { noticeBanner(notice) }
                     if model.selectedConversationId == nil { newConversationIntro }
                     ForEach(Self.chatItems(model.transcript)) { item in chatItem(item) }
@@ -358,6 +365,15 @@ struct ChatView: View {
             .foregroundStyle(Theme.text)
             .focused($composerFocused)
             .frame(minHeight: 44)
+            #if os(macOS)
+            .onKeyPress(.return, phases: .down) { press in
+                guard !press.modifiers.contains(.shift) else { return .ignored }
+                let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty, model.online, !sending else { return .handled }
+                send()
+                return .handled
+            }
+            #endif
     }
 
     private var effectiveModelEntry: ModelEntry? {
@@ -558,6 +574,7 @@ struct ChatView: View {
     private func send() {
         let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        model.errorMessage = nil
         sending = true
         Task {
             if await model.send(text, model: model.newChatModel, effort: currentEffort, ultracode: currentUltracode) {

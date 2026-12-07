@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-force-move-hub-here"
+description = "Enables the force_move_hub_here command without any pre-configured scope."
+commands.allow = ["force_move_hub_here"]
+
+[[permission]]
+identifier = "deny-force-move-hub-here"
+description = "Denies the force_move_hub_here command without any pre-configured scope."
+commands.deny = ["force_move_hub_here"]

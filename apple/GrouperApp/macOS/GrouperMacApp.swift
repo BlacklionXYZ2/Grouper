@@ -75,6 +75,12 @@ struct GrouperMacApp: App {
             let claimed = try await localHub.claim(idToken: idToken, deviceName: deviceName, installId: installId)
             return (token: claimed.adminToken, deviceName: claimed.deviceName)
         }
+        model.onForceResetLocalHub = { [weak localHub] in
+            guard let localHub else {
+                throw NSError(domain: "GrouperMacHub", code: 2, userInfo: [NSLocalizedDescriptionKey: "Local hub controller unavailable."])
+            }
+            try await localHub.forceResetLocalData()
+        }
     }
 }
 
