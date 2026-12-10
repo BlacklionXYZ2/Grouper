@@ -993,6 +993,27 @@ impl Db {
         Ok(epoch)
     }
 
+    /// Ensure `hub_state.epoch` is strictly greater than both its current value and `min_epoch`.
+    /// Used during a force-desync hub takeover so an old offline hub can never supersede the new hub.
+    pub fn bump_hub_epoch_min(&self, min_epoch: u64) -> Result<u64> {
+        let _ = self.ensure_hub_device()?;
+        let mut c = self.c();
+        let tx = c.transaction()?;
+        let current: Option<(String, i64)> = tx
+            .query_row("SELECT hub_device_id, epoch FROM hub_state WHERE id = 1", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+        let Some((hub_dev_id, cur_epoch)) = current else {
+            bail!("hub_state missing after ensure_hub_device");
+        };
+        let next = (cur_epoch.max(0) as u64).saturating_add(1).max(min_epoch).max(now()).max(2);
+        tx.execute(
+            "UPDATE hub_state SET epoch = ?1 WHERE id = 1 AND hub_device_id = ?2",
+            params![next as i64, hub_dev_id],
+        )?;
+        tx.commit()?;
+        Ok(next)
+    }
+
     /// Hex SHA-256 of the hub's identity key, if one exists. No hub identity key exists yet
     /// (arrives with LAN TLS in package 13), so this returns `None` and `/v1/hub` omits `key_sha256`.
     pub fn identity_key_sha256(&self) -> Option<String> {

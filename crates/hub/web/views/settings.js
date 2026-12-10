@@ -249,7 +249,110 @@ export function renderSettings(container) {
     notifyListSlot,
   );
 
-  body.append(account, googleAccount, sessions, providers, hub, relayAccess, remoteAccess, appearance, notifications);
+  const hasTauriUpdater = Boolean(window.__TAURI_INTERNALS__?.invoke);
+  const updateSlot = h('div', { class: 'card card-pad' });
+  let updateSection = null;
+  if (hasTauriUpdater) {
+    let updateBusy = false;
+    let updateState = null;
+    let updateErr = null;
+    const renderUpdateSlot = () => {
+      const avail = updateState?.available;
+      const curVer = updateState?.current_version;
+      setChildren(
+        updateSlot,
+        h('div', { class: 'row-title' }, curVer ? `Grouper v${curVer}` : 'Grouper Desktop'),
+        avail
+          ? h('p', { class: 'hint' }, `Grouper ${avail.tag_name} is available. Click below to download, install silently, and relaunch.`)
+          : updateState
+            ? h('p', { class: 'hint' }, 'You are on the latest release.')
+            : h('p', { class: 'hint' }, 'Updates download directly from GitHub Releases and restart Grouper automatically.'),
+        updateErr ? h('p', { class: 'hint', style: 'color: var(--danger)' }, updateErr) : null,
+        h(
+          'div',
+          { class: 'section-actions' },
+          avail
+            ? h(
+                'button',
+                {
+                  class: 'btn btn-primary',
+                  type: 'button',
+                  disabled: updateBusy,
+                  'data-offline-ok': '1',
+                  onclick: async () => {
+                    updateBusy = true;
+                    updateErr = null;
+                    renderUpdateSlot();
+                    try {
+                      toast(`Downloading ${avail.tag_name}…`);
+                      await window.__TAURI_INTERNALS__.invoke('install_update', {});
+                    } catch (err) {
+                      updateErr = String(err);
+                      updateBusy = false;
+                      renderUpdateSlot();
+                    }
+                  },
+                },
+                updateBusy ? 'Updating…' : `Update to ${avail.tag_name} & Restart`,
+              )
+            : null,
+          h(
+            'button',
+            {
+              class: 'btn',
+              type: 'button',
+              disabled: updateBusy,
+              'data-offline-ok': '1',
+              onclick: async () => {
+                updateBusy = true;
+                updateErr = null;
+                renderUpdateSlot();
+                try {
+                  updateState = await window.__TAURI_INTERNALS__.invoke('check_for_update', {});
+                  if (!updateState?.available) toast('Grouper is up to date.');
+                } catch (err) {
+                  updateErr = String(err);
+                } finally {
+                  updateBusy = false;
+                  renderUpdateSlot();
+                }
+              },
+            },
+            updateBusy ? 'Checking…' : 'Check for updates',
+          ),
+        ),
+      );
+    };
+    renderUpdateSlot();
+    updateSection = h(
+      'section',
+      { class: 'section', 'aria-labelledby': 's-updates' },
+      h('div', { class: 'section-head' }, h('h2', { id: 's-updates' }, 'Updates')),
+      updateSlot,
+    );
+    window.__TAURI_INTERNALS__
+      .invoke('check_for_update', {})
+      .then((res) => {
+        if (!signal.aborted) {
+          updateState = res;
+          renderUpdateSlot();
+        }
+      })
+      .catch(() => {});
+  }
+
+  body.append(
+    account,
+    googleAccount,
+    sessions,
+    providers,
+    hub,
+    relayAccess,
+    remoteAccess,
+    appearance,
+    notifications,
+    ...(updateSection ? [updateSection] : []),
+  );
 
   // ---- Google account (hub owner)
   async function loadGoogleAccount() {

@@ -8,6 +8,8 @@
     "allow-setup",
     "allow-choose",
     "allow-force-move-hub-here",
+    "allow-check-for-update",
+    "allow-install-update",
     "autostart:allow-enable",
     "autostart:allow-disable",
     "autostart:allow-is-enabled",

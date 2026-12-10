@@ -59,6 +59,7 @@ impl ApprovalNotice {
         }
         parts.join(" · ")
     }
+
 }
 
 pub(crate) fn notice_from(fields: &ApprovalFields<'_>) -> ApprovalNotice {

@@ -165,6 +165,14 @@ struct DevicesView: View {
                 path = [id]
                 model.selectedDeviceId = nil
             }
+            .onReceive(NotificationCenter.default.publisher(for: .grouperHubForceMoved)) { _ in
+                moveStore.clearCachedIdentity(for: model.hubURL)
+                moveStore.actionError = nil
+                Task {
+                    await model.refreshDevices()
+                    await moveStore.refresh(model: model)
+                }
+            }
             .task(id: model.hubURL) {
                 while !Task.isCancelled {
                     await model.refreshDevices()
@@ -566,7 +574,11 @@ private struct HubSummaryCard: View {
                     .foregroundStyle(Theme.text3)
             }
             #if os(macOS)
-            if !online || !moveAPIAvailable || !model.hostingLocalHub {
+            let isThisMacCurrentHub = online && hubInstall?.isHub == true && (
+                (model.deviceId != nil && (hubInstall?.deviceId == model.deviceId || hubInstall?.deviceIds.contains(model.deviceId!) == true))
+                || (hubInstall?.installId == AppInstall.id)
+            )
+            if !isThisMacCurrentHub || replaced || staleEpoch {
                 Button {
                     confirmForceMove = true
                 } label: {
@@ -580,7 +592,7 @@ private struct HubSummaryCard: View {
                         Text(model.googleBusy ? "Moving hub here…" : "Force move hub to this Mac (desync)")
                     }
                 }
-                .buttonStyle(GrouperActionButtonStyle(kind: !online ? .primary : .outline))
+                .buttonStyle(GrouperActionButtonStyle(kind: (!online || replaced || staleEpoch) ? .primary : .outline))
                 .disabled(model.googleBusy || moving)
                 .alert("Force move hub to this Mac?", isPresented: $confirmForceMove) {
                     Button("Force move here", role: .destructive) {
@@ -815,6 +827,10 @@ private struct ChangeHubSheet: View {
                         onMoveStarted: {
                             selectedTargetId = nil
                             showingProgress = true
+                        },
+                        onForceMoved: {
+                            selectedTargetId = nil
+                            dismiss()
                         }
                     )
                 }
@@ -854,49 +870,51 @@ private struct ChangeHubSheet: View {
                 .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
                 .listRowBackground(Color.clear)
             }
-            if !model.online || moveStore.actionError != nil || moveStore.moveStatus.state == .rolledBack {
-                Section("Force move hub (desync)") {
-                    #if os(macOS)
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("If your current hub is unreachable or syncing fails, you can force-move the hub to this Mac immediately. It will replace the old hub on grouper.clockmillbarn.uk without waiting to sync.")
-                            .font(.callout)
-                            .foregroundStyle(Theme.text2)
-                        Button {
-                            confirmForceMove = true
-                        } label: {
-                            HStack(spacing: 6) {
-                                if model.googleBusy {
-                                    ProgressView().controlSize(.small)
-                                } else {
-                                    Image(systemName: "desktopcomputer")
-                                }
-                                Text(model.googleBusy ? "Moving hub here…" : "Force move hub to this Mac (desync)")
+            #if os(macOS)
+            Section("Force move hub (desync)") {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("If your current hub is unreachable or syncing fails, you can force-move the hub to this Mac immediately. It replaces the old hub on grouper.clockmillbarn.uk in one Google sign-in without waiting to sync.")
+                        .font(.callout)
+                        .foregroundStyle(Theme.text2)
+                    Button {
+                        confirmForceMove = true
+                    } label: {
+                        HStack(spacing: 6) {
+                            if model.googleBusy {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Image(systemName: "desktopcomputer")
                             }
-                        }
-                        .buttonStyle(GrouperActionButtonStyle(kind: .primary))
-                        .disabled(model.googleBusy)
-                        .alert("Force move hub to this Mac?", isPresented: $confirmForceMove) {
-                            Button("Force move here", role: .destructive) {
-                                Task {
-                                    await model.forceMoveHubToThisMac()
-                                    if model.hostingLocalHub && model.errorMessage == nil { dismiss() }
-                                }
-                            }
-                            Button("Cancel", role: .cancel) {}
-                        } message: {
-                            Text("This archives any stale local hub data, starts a fresh hub on this Mac, and immediately replaces the old hub without syncing.")
+                            Text(model.googleBusy ? "Moving hub here…" : "Force move hub to this Mac (desync)")
                         }
                     }
-                    .padding(.vertical, 4)
-                    .listRowBackground(Theme.surface)
-                    #else
+                    .buttonStyle(GrouperActionButtonStyle(kind: (!model.online || moveStore.actionError != nil || moveStore.moveStatus.state == .rolledBack) ? .primary : .outline))
+                    .disabled(model.googleBusy)
+                    .alert("Force move hub to this Mac?", isPresented: $confirmForceMove) {
+                        Button("Force move here", role: .destructive) {
+                            Task {
+                                await model.forceMoveHubToThisMac()
+                                if model.hostingLocalHub && model.errorMessage == nil { dismiss() }
+                            }
+                        }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("This archives any stale local hub data, starts a fresh hub on this Mac, and immediately replaces the old hub without syncing.")
+                    }
+                }
+                .padding(.vertical, 4)
+                .listRowBackground(Theme.surface)
+            }
+            #else
+            if !model.online || moveStore.actionError != nil || moveStore.moveStatus.state == .rolledBack {
+                Section("Force move hub (desync)") {
                     Text("Your current hub is unreachable. Open Grouper on the Mac or Windows PC you want to become the new hub and choose Force move hub here (desync).")
                         .font(.callout)
                         .foregroundStyle(Theme.text2)
                         .listRowBackground(Theme.surface)
-                    #endif
                 }
             }
+            #endif
             if let response = moveStore.installsResponse {
                 Section {
                     ForEach(response.eligibleInstalls) { install in
@@ -1053,8 +1071,10 @@ private struct ConfirmHubMoveView: View {
     let target: InstallDevice
     let snapshotBytes: UInt64
     let onMoveStarted: () -> Void
+    let onForceMoved: () -> Void
 
     @State private var threadsMode: MoveThreadsMode = .wait
+    @State private var confirmForceMove = false
 
     private var runningHubThreads: [ThreadInfo] {
         model.threads.filter { $0.deviceId == "hub" && !$0.isTerminal }
@@ -1147,6 +1167,51 @@ private struct ConfirmHubMoveView: View {
                 .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
                 .listRowBackground(Color.clear)
             }
+
+            if let error = model.errorMessage, !error.isEmpty {
+                Section {
+                    ErrorBanner(message: error)
+                }
+                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                .listRowBackground(Color.clear)
+            }
+
+            #if os(macOS)
+            Section("Or bypass sync") {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("If syncing fails or the old hub is unreachable, force-move immediately to this Mac without waiting to copy data.")
+                        .font(.callout)
+                        .foregroundStyle(Theme.text2)
+                    Button {
+                        confirmForceMove = true
+                    } label: {
+                        HStack(spacing: 6) {
+                            if model.googleBusy {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Image(systemName: "desktopcomputer")
+                            }
+                            Text(model.googleBusy ? "Moving hub here…" : "Force move hub to this Mac (desync)")
+                        }
+                    }
+                    .buttonStyle(GrouperActionButtonStyle(kind: moveStore.actionError != nil ? .primary : .outline))
+                    .disabled(model.googleBusy || moveStore.authenticating)
+                    .alert("Force move hub to this Mac?", isPresented: $confirmForceMove) {
+                        Button("Force move here", role: .destructive) {
+                            Task {
+                                await model.forceMoveHubToThisMac()
+                                if model.hostingLocalHub && model.errorMessage == nil { onForceMoved() }
+                            }
+                        }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("This archives any stale local hub data, starts a fresh hub on this Mac, and immediately replaces the old hub without syncing.")
+                    }
+                }
+                .padding(.vertical, 4)
+                .listRowBackground(Theme.surface)
+            }
+            #endif
         }
         .grouperListBackground()
         .navigationTitle("Confirm move")
@@ -1160,6 +1225,7 @@ private struct HubMoveProgressView: View {
     @EnvironmentObject private var model: AppModel
     @ObservedObject var moveStore: HubMoveStore
     let onClose: () -> Void
+    @State private var confirmForceMove = false
 
     var body: some View {
         List {
@@ -1209,6 +1275,51 @@ private struct HubMoveProgressView: View {
                 .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
                 .listRowBackground(Color.clear)
             }
+
+            if let error = model.errorMessage, !error.isEmpty {
+                Section {
+                    ErrorBanner(message: error)
+                }
+                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                .listRowBackground(Color.clear)
+            }
+
+            #if os(macOS)
+            Section("Or bypass sync") {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("If syncing fails or the old hub is unreachable, force-move immediately to this Mac without waiting to copy data.")
+                        .font(.callout)
+                        .foregroundStyle(Theme.text2)
+                    Button {
+                        confirmForceMove = true
+                    } label: {
+                        HStack(spacing: 6) {
+                            if model.googleBusy {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Image(systemName: "desktopcomputer")
+                            }
+                            Text(model.googleBusy ? "Moving hub here…" : "Force move hub to this Mac (desync)")
+                        }
+                    }
+                    .buttonStyle(GrouperActionButtonStyle(kind: (moveStore.actionError != nil || moveStore.moveStatus.state == .rolledBack) ? .primary : .outline))
+                    .disabled(model.googleBusy)
+                    .alert("Force move hub to this Mac?", isPresented: $confirmForceMove) {
+                        Button("Force move here", role: .destructive) {
+                            Task {
+                                await model.forceMoveHubToThisMac()
+                                if model.hostingLocalHub && model.errorMessage == nil { onClose() }
+                            }
+                        }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("This archives any stale local hub data, starts a fresh hub on this Mac, and immediately replaces the old hub without syncing.")
+                    }
+                }
+                .padding(.vertical, 4)
+                .listRowBackground(Theme.surface)
+            }
+            #endif
 
             Section {
                 if moveStore.moveStatus.state.canCancel {

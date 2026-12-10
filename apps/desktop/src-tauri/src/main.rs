@@ -6,6 +6,7 @@ mod oauth;
 mod phone_access;
 mod settings;
 mod toasts;
+mod updater;
 mod usage_menu;
 
 use std::net::{Ipv4Addr, SocketAddr};
@@ -30,6 +31,7 @@ const DATA_DIR_ENV: &str = "GROUPER_DESKTOP_DATA_DIR";
 const MAIN_WINDOW_LABEL: &str = "main";
 const TRAY_OPEN_ID: &str = "open";
 const TRAY_SETUP_ID: &str = "setup";
+const TRAY_FORCE_MOVE_ID: &str = "force-move-hub";
 const TRAY_QUIT_ID: &str = "quit";
 const PRE_MOVE_RETENTION_SECS: u64 = 7 * 24 * 60 * 60;
 const PRE_MOVE_PRUNE_INTERVAL: Duration = Duration::from_secs(60 * 60);
@@ -91,7 +93,7 @@ impl DesktopState {
         self.inner.settings.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[allow(dead_code)]
     pub(crate) fn host_mode(&self) -> Option<HostMode> {
         self.settings_snapshot().mode
     }
@@ -184,6 +186,46 @@ async fn force_move_hub_here(
     app: AppHandle,
     state: State<'_, DesktopState>,
 ) -> std::result::Result<(), String> {
+    execute_force_move_hub_here(&app, state.inner())
+        .await
+        .map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+async fn check_for_update(app: AppHandle) -> std::result::Result<updater::UpdateStatus, String> {
+    updater::check_status(&app)
+        .await
+        .map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+async fn install_update(app: AppHandle) -> std::result::Result<(), String> {
+    updater::install_latest(&app)
+        .await
+        .map_err(|e| format!("{e:#}"))
+}
+
+async fn execute_force_move_hub_here(app: &AppHandle, state: &DesktopState) -> Result<()> {
+    let mut updated = state.settings_snapshot();
+    let oauth_cfg = oauth::resolve_oauth_config(&updated).context(
+        "GROUPER_GOOGLE_DESKTOP_CLIENT_ID is not set yet (see TODO in src/oauth.rs)",
+    )?;
+
+    // Fetch a relay nonce FIRST so ONE single Google Sign-In both claims the fresh local hub
+    // and replaces the old hub on the relay immediately.
+    let relay_nonce_val = hub::relay::fetch_nonce(hub::relay::DEFAULT_RELAY_URL)
+        .await
+        .map_err(|(_, msg)| anyhow::anyhow!("getting relay nonce: {msg}"))?;
+    let relay_nonce = relay_nonce_val["nonce"]
+        .as_str()
+        .context("relay nonce missing from response")?
+        .to_string();
+    let id_token = oauth::obtain_google_id_token(
+        &oauth_cfg,
+        &hub::google_auth::relay_google_nonce(&relay_nonce),
+    )
+    .await?;
+
     if let Some(prev_node) = state.take_node() {
         prev_node.stop().await;
     }
@@ -197,9 +239,44 @@ async fn force_move_hub_here(
             .join(format!("hub.pre-force-move-{}", hub::db::now()));
         let _ = std::fs::rename(&hub_dir, &backup);
     }
-    apply_choice(&app, &state, HostMode::ThisComputer, None, true)
+
+    updated.set_choice(HostMode::ThisComputer, None)?;
+    let target_url = updated.active_hub_url().expect("mode was just set");
+
+    let hub_handle = ensure_embedded_hub(Some(app), state).await?;
+    // Raise epoch strictly above any older hub so an offline hub can never supersede this one.
+    let _ = hub_handle.bump_hub_epoch_min(hub::db::now())?;
+
+    let device_name = machine_device_name();
+    let (_owner, issued) = hub_handle
+        .claim_local_client(
+            &id_token,
+            "windows",
+            Some(&device_name),
+            Some(&updated.install_id),
+        )
         .await
-        .map_err(|e| format!("{e:#}"))
+        .context("claiming local hub with Google account")?;
+
+    if let Some(inner_hub) = hub_handle.hub() {
+        hub::relay::link_hub(&inner_hub, &id_token, &relay_nonce)
+            .await
+            .map_err(|(_, msg)| anyhow::anyhow!("linking new hub to relay: {msg}"))?;
+    }
+
+    updated.set_admin_token(&target_url, &issued.token)?;
+    state.arm_session_handoff(&target_url, issued.token);
+    let node_token = node::ensure_local_node_token(&hub_handle, &target_url, &mut updated)?;
+    let next_node = Some(NodeHandle::start(&target_url, node_token, state.data_dir()));
+    if let Some(prev) = state.replace_node(next_node) {
+        prev.stop().await;
+    }
+
+    updated.save(state.data_dir())?;
+    *state.inner.settings.lock().unwrap_or_else(|e| e.into_inner()) = updated;
+    autostart::apply_default(app);
+    open_target_in_main_window(app, WebviewUrl::External(target_url.parse()?))?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -774,10 +851,30 @@ fn install_tray(app: &AppHandle) -> tauri::Result<()> {
     let usage_item = usage_menu::menu_item(app)?;
     let open_item = MenuItem::with_id(app, TRAY_OPEN_ID, "Open", true, None::<&str>)?;
     let setup_item = MenuItem::with_id(app, TRAY_SETUP_ID, "Where Grouper runs…", true, None::<&str>)?;
+    let force_move_item = MenuItem::with_id(
+        app,
+        TRAY_FORCE_MOVE_ID,
+        "Force move hub to this PC (desync)",
+        true,
+        None::<&str>,
+    )?;
+    let update_item = updater::menu_item(app)?;
     let login_item = autostart::menu_item(app)?;
     let quit_item = MenuItem::with_id(app, TRAY_QUIT_ID, "Quit", true, None::<&str>)?;
     let phone_item = phone_access::menu_item(app)?;
-    let menu = Menu::with_items(app, &[&open_item, &setup_item, &phone_item, &login_item, &usage_item, &quit_item])?;
+    let menu = Menu::with_items(
+        app,
+        &[
+            &open_item,
+            &setup_item,
+            &force_move_item,
+            &phone_item,
+            &login_item,
+            &usage_item,
+            &update_item,
+            &quit_item,
+        ],
+    )?;
     let icon = Image::from_bytes(include_bytes!("../icons/32x32.png"))?;
 
     TrayIconBuilder::with_id("grouper-tray")
@@ -792,9 +889,27 @@ fn install_tray(app: &AppHandle) -> tauri::Result<()> {
             TRAY_SETUP_ID => {
                 let _ = open_target_in_main_window(app, WebviewUrl::App("index.html".into()));
             }
+            TRAY_FORCE_MOVE_ID => {
+                let handle = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let Some(state) = handle.try_state::<DesktopState>() else {
+                        return;
+                    };
+                    if let Err(err) = execute_force_move_hub_here(&handle, state.inner()).await {
+                        tracing::warn!("tray force move failed: {err:#}");
+                        let _ = handle
+                            .notification()
+                            .builder()
+                            .title("Grouper")
+                            .body(format!("Couldn't force-move hub: {err:#}"))
+                            .show();
+                    }
+                });
+            }
             autostart::TRAY_ID => autostart::toggle(app),
             other if phone_access::handle_event(app, other) => {}
             other if usage_menu::handle_event(app, other) => {}
+            other if updater::handle_event(app, other) => {}
             TRAY_QUIT_ID => {
                 let handle = app.clone();
                 tauri::async_runtime::spawn(async move {
@@ -839,7 +954,13 @@ fn main() {
         }))
         .plugin(autostart::plugin())
         .plugin(tauri_plugin_notification::init())
-        .invoke_handler(tauri::generate_handler![setup, choose, force_move_hub_here])
+        .invoke_handler(tauri::generate_handler![
+            setup,
+            choose,
+            force_move_hub_here,
+            check_for_update,
+            install_update
+        ])
         .setup(|app| {
             let data_dir = app_data_dir()?;
             std::fs::create_dir_all(&data_dir)
@@ -927,6 +1048,7 @@ fn main() {
             install_tray(app.handle())?;
             toasts::start(app.handle());
             phone_access::start(app.handle());
+            updater::start(app.handle());
             build_main_window(app.handle(), target)?;
             Ok(())
         })

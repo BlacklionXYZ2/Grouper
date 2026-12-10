@@ -8,6 +8,7 @@ struct GrouperMacApp: App {
     @StateObject private var model = AppModel()
     @StateObject private var node = MacNodeController()
     @StateObject private var localHub = MacHubController()
+    @StateObject private var updater = AppUpdater()
 
     init() {
         // Local approval notifications (Shared/ApprovalNotifications.swift). Set
@@ -18,9 +19,14 @@ struct GrouperMacApp: App {
     var body: some Scene {
         WindowGroup("Grouper", id: "main") {
             Group { if model.signedIn { MacRootView() } else { SignInView() } }
-                .environmentObject(model).environmentObject(node).environmentObject(localHub).tint(Theme.accent)
+                .environmentObject(model).environmentObject(node).environmentObject(localHub).environmentObject(updater).tint(Theme.accent)
                 .task {
                     wireLocalHub()
+                    updater.onBeforeTerminate = { [weak localHub, weak node] in
+                        node?.stop()
+                        await localHub?.stopForQuit()
+                    }
+                    updater.startBackgroundChecks()
                     if localHub.hostLocally && !localHub.running {
                         _ = try? await localHub.start(installId: AppInstall.id)
                     }
@@ -41,17 +47,38 @@ struct GrouperMacApp: App {
                 }
         }
         .defaultSize(width: 1180, height: 760)
-        .commands { PaletteCommands() }
+        .commands {
+            PaletteCommands()
+            CommandGroup(after: .appInfo) {
+                if let release = updater.availableRelease {
+                    Button("Update to \(release.tagName)…") {
+                        Task { await updater.install(release) }
+                    }
+                    .disabled(updater.isBusy)
+                } else {
+                    Button("Check for Updates…") {
+                        Task { await updater.checkForUpdates(silent: false) }
+                    }
+                    .disabled(updater.isBusy)
+                }
+            }
+        }
 
         MenuBarExtra {
-            MenuBarView().environmentObject(model).environmentObject(node)
+            MenuBarView().environmentObject(model).environmentObject(node).environmentObject(updater)
                 .onChange(of: model.nodeTarget, initial: true) { _, target in node.apply(target) }
         } label: {
             Label("Grouper", systemImage: menuIcon)
         }
         .menuBarExtraStyle(.window)
 
-        Settings { SettingsView().environmentObject(model).environmentObject(node).frame(minWidth: 520, minHeight: 420) }
+        Settings {
+            SettingsView()
+                .environmentObject(model)
+                .environmentObject(node)
+                .environmentObject(updater)
+                .frame(minWidth: 520, minHeight: 420)
+        }
     }
 
     private var menuIcon: String { model.pendingApprovals.isEmpty ? (node.running ? "circle.hexagongrid.fill" : "pause.circle") : "exclamationmark.circle.fill" }
@@ -81,6 +108,12 @@ struct GrouperMacApp: App {
             }
             try await localHub.forceResetLocalData()
         }
+        model.onBumpLocalHubEpoch = { [weak localHub] minEpoch in
+            guard let localHub else {
+                throw NSError(domain: "GrouperMacHub", code: 2, userInfo: [NSLocalizedDescriptionKey: "Local hub controller unavailable."])
+            }
+            return try await localHub.bumpEpoch(minEpoch: minEpoch)
+        }
     }
 }
 
@@ -102,6 +135,7 @@ private enum MacSection: Hashable {
 
 struct MacRootView: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var updater: AppUpdater
     @State private var section: MacSection?
     @State private var showPalette = false
     @State private var paletteQuery = ""
@@ -156,6 +190,45 @@ struct MacRootView: View {
             }
         } detail: {
             VStack(spacing: 0) {
+                if let release = updater.availableRelease {
+                    HStack(spacing: 10) {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .foregroundStyle(Theme.accent)
+                        Text("Grouper \(release.tagName) is available.")
+                            .font(.callout)
+                            .foregroundStyle(Theme.text)
+                        Spacer()
+                        Button("Update & Relaunch") {
+                            Task { await updater.install(release) }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(updater.isBusy)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Theme.accentSoft)
+                    Divider()
+                } else if case .downloading(let message) = updater.state {
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text(message).font(.callout).foregroundStyle(Theme.text)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Theme.surface)
+                    Divider()
+                } else if case .installing = updater.state {
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text("Installing update and relaunching…").font(.callout).foregroundStyle(Theme.text)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Theme.surface)
+                    Divider()
+                }
                 if !model.online && model.signedIn {
                     HStack(spacing: 10) {
                         Image(systemName: "wifi.slash")
@@ -164,8 +237,8 @@ struct MacRootView: View {
                             .font(.callout)
                             .foregroundStyle(Theme.text)
                         Spacer()
-                        Button("Host hub on this Mac") {
-                            Task { await model.hostHubOnThisMacAndSignIn() }
+                        Button(model.googleBusy ? "Moving hub here…" : "Force move hub to this Mac") {
+                            Task { await model.forceMoveHubToThisMac() }
                         }
                         .disabled(model.googleBusy)
                         Button("Retry") {
@@ -389,6 +462,7 @@ struct MacRootView: View {
 struct MenuBarView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var node: MacNodeController
+    @EnvironmentObject private var updater: AppUpdater
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -421,6 +495,18 @@ struct MenuBarView: View {
                 ForEach(Array(active)) { thread in HStack { Text(thread.title).lineLimit(1); Spacer(); StatusPill(status: thread.status, family: model.family(ofModel: thread.model)) } }
             }
             Divider()
+            if let release = updater.availableRelease {
+                HStack {
+                    Image(systemName: "arrow.down.circle.fill").foregroundStyle(Theme.accent)
+                    Text("Update \(release.tagName) ready").font(.caption)
+                    Spacer()
+                    Button("Update & Relaunch") {
+                        Task { await updater.install(release) }
+                    }
+                    .disabled(updater.isBusy)
+                }
+                Divider()
+            }
             HStack {
                 Button("Open Chat") {
                     openWindow(id: "main")

@@ -120,6 +120,20 @@ function renderList(container) {
     }
   }
 
+  const forceMoveBtn = hasTauri
+    ? h(
+        'button',
+        {
+          id: 'force-move-hub-btn',
+          class: 'btn btn-sm',
+          type: 'button',
+          'data-offline-ok': '1',
+          onclick: () => forceMoveHere(),
+        },
+        'Force move here (desync)',
+      )
+    : null;
+
   const changeHubBtn = isAdmin()
     ? h(
         'button',
@@ -141,6 +155,7 @@ function renderList(container) {
         title: 'Devices',
         caption: 'Your devices, hub host, and tool permissions',
         actions: [
+          forceMoveBtn,
           changeHubBtn,
           h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Refresh', onclick: () => refresh() }, icon('refresh')),
         ].filter(Boolean),
@@ -952,7 +967,7 @@ function renderList(container) {
   }
 
   function render() {
-    if (changeHubBtn) changeHubBtn.disabled = !store.online && store.everOnline;
+    if (changeHubBtn) changeHubBtn.disabled = !store.online && store.everOnline && !hasTauri;
     if (error && !store.devices.length) {
       setChildren(body, errorBanner(error, refresh));
       return;

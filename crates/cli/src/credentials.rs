@@ -528,3 +528,5 @@ mod dpapi {
         assert_eq!(unprotect(&protected).unwrap(), b"device-token");
     }
 }
+
+/// are process-wide, and `cargo test` runs these tests in parallel.

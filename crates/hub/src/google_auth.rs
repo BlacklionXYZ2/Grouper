@@ -45,7 +45,7 @@ use crate::registry::deny_unless_admin;
 use crate::server::{Hub, err};
 
 /// Grouper's own Google OAuth client IDs (iOS app, Mac app, web, Windows desktop), trusted when `GROUPER_GOOGLE_CLIENT_IDS` is unset.
-// Grouper's official OAuth clients: iPhone app, Mac app, web, Windows desktop. Public identifiers.
+// Grouper's official OAuth clients (project grouper-oauth): iPhone app, Mac app, web, Windows desktop. Public identifiers.
 // The Desktop id matches `DEFAULT_DESKTOP_CLIENT_ID` in `apps/desktop/src-tauri/src/oauth.rs`
 // so the hub accepts the Windows desktop token. `GROUPER_GOOGLE_CLIENT_IDS` replaces this list.
 const DEFAULT_CLIENT_IDS: &[&str] = &[

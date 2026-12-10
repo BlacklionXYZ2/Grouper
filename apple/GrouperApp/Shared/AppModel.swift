@@ -20,6 +20,10 @@ private final class TaskBox {
     }
 }
 
+extension Notification.Name {
+    static let grouperHubForceMoved = Notification.Name("grouper.hubForceMoved")
+}
+
 /// A one-line status in a chat, e.g. a tapped notification whose request is gone.
 struct ChatNotice: Equatable {
     let conversationId: String?
@@ -166,10 +170,11 @@ final class AppModel: ObservableObject {
     @Published var hostingLocalHub = false
     /// Shown in the root banner when signed in to the relay while the hub is offline.
     @Published private(set) var hubOfflineNotice: String?
-    /// Hooks wired by the macOS app to start, claim, and reset the in-process Rust hub. Nil on iOS.
+    /// Hooks wired by the macOS app to start, claim, epoch-bump, and reset the in-process Rust hub. Nil on iOS.
     var onStartLocalHub: (@MainActor (_ installId: String?) async throws -> String)?
     var onClaimLocalHub: (@MainActor (_ idToken: String, _ deviceName: String?, _ installId: String?) async throws -> (token: String, deviceName: String))?
     var onForceResetLocalHub: (@MainActor () async throws -> Void)?
+    var onBumpLocalHubEpoch: (@MainActor (_ minEpoch: UInt64) async throws -> UInt64)?
 
     private static let recentsKey = "grouper.paletteRecents"
     /// The hub the saved device token belongs to, and the name it was registered under.
@@ -647,6 +652,13 @@ final class AppModel: ObservableObject {
         await hostHubOnThisMacWithOAuth(oauth, forceDesync: true)
     }
 
+    static func clearAllCachedHubIdentities() {
+        let defaults = UserDefaults.standard
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("grouper.cachedHubIdentity.") {
+            defaults.removeObject(forKey: key)
+        }
+    }
+
     private func hostHubOnThisMacWithOAuth(_ oauth: GoogleOAuth, forceDesync: Bool = false) async {
         guard let startLocal = onStartLocalHub, let claimLocal = onClaimLocalHub else {
             errorMessage = "Local hub hosting is only available on macOS."
@@ -655,31 +667,42 @@ final class AppModel: ObservableObject {
         errorMessage = nil
         refusedDifferentAccount = false
         do {
-            if forceDesync, let resetLocal = onForceResetLocalHub {
-                try await resetLocal()
+            if forceDesync {
+                if let resetLocal = onForceResetLocalHub {
+                    try await resetLocal()
+                }
+                Self.clearAllCachedHubIdentities()
+                #if os(macOS)
+                forgetThisMac()
+                #endif
             }
             let localURL = try await startLocal(AppInstall.id)
-            let nonceBytes = (0..<16).map { _ in UInt8.random(in: 0...255) }
-            let nonce = nonceBytes.map { String(format: "%02x", $0) }.joined()
-            let idToken = try await GoogleSignIn.idToken(oauth: oauth, nonce: nonce)
+            if forceDesync, let bumpEpoch = onBumpLocalHubEpoch {
+                let minEpoch = UInt64(max(2, Int64(Date().timeIntervalSince1970)))
+                _ = try await bumpEpoch(minEpoch)
+            }
+
+            // Fetch a relay nonce FIRST so ONE single Google Sign-In both claims the embedded local
+            // hub (which verifies without hub nonce) and immediately claims this account on the relay.
+            let relayClient = try RelayClient(baseURL: HubAddress.defaultAddress)
+            let rNonce = try await relayClient.nonce()
+            let idToken = try await GoogleSignIn.idToken(oauth: oauth, nonce: RelayNonce.hashed(rNonce.nonce))
+
             let claimed = try await claimLocal(idToken, GoogleSignIn.deviceName, AppInstall.id)
             try KeychainStore.save(claimed.token, as: .admin)
             UserDefaults.standard.set(claimed.deviceName, forKey: Self.appDeviceNameKey)
             UserDefaults.standard.set(GoogleSignInClient.current.rawValue, forKey: Self.appDevicePlatformKey)
 
             // Link the embedded local hub to the relay domain so it tunnels through
-            // `HubAddress.defaultAddress` instead of switching `hubURL` to a loopback port.
-            // On force-desync (or whenever the relay tunnel isn't connected), unconditionally
-            // re-claim on the relay so the old hub is replaced immediately.
+            // `HubAddress.defaultAddress` and replaces any previous hub immediately.
             let localClient = try HubClient(baseURL: localURL, token: claimed.token)
             let relayState = try? await localClient.hubRelayState()
             if forceDesync || relayState?.linked != true || relayState?.status != "connected" {
-                let rNonce = try await localClient.hubRelayNonce()
-                let relayIdToken = try await GoogleSignIn.idToken(oauth: oauth, nonce: RelayNonce.hashed(rNonce.nonce))
-                _ = try await localClient.linkHubRelay(idToken: relayIdToken, relayNonce: rNonce.nonce)
+                _ = try await localClient.linkHubRelay(idToken: idToken, relayNonce: rNonce.nonce)
             }
-            if forceDesync || relayToken(for: HubAddress.defaultAddress) == nil {
-                _ = try? await signInToRelay(hub: HubAddress.defaultAddress, oauth: oauth)
+            // Reuse any existing relay client token to avoid launching a second browser OAuth sheet.
+            if relayToken(for: HubAddress.defaultAddress) == nil {
+                _ = try await signInToRelay(hub: HubAddress.defaultAddress, oauth: oauth)
             }
 
             UserDefaults.standard.removeObject(forKey: HubAddress.overrideKey)
@@ -690,8 +713,8 @@ final class AppModel: ObservableObject {
             relayProblem = nil
             hubOfflineNotice = nil
 
-            // Give the embedded hub a moment to bring up its outbound tunnel to the relay.
-            for _ in 0..<8 {
+            // Wait for the embedded hub to establish its outbound WebSocket tunnel to the relay.
+            for _ in 0..<16 {
                 if (try? await localClient.hubRelayState().status) == "connected" { break }
                 try? await Task.sleep(for: .milliseconds(500))
             }
@@ -699,7 +722,10 @@ final class AppModel: ObservableObject {
             errorMessage = GoogleSignIn.message(for: error)
             return
         }
+        Self.clearAllCachedHubIdentities()
+        NotificationCenter.default.post(name: .grouperHubForceMoved, object: nil)
         await connect()
+        NotificationCenter.default.post(name: .grouperHubForceMoved, object: nil)
     }
 
     private static func isDifferentAccountRefusal(_ error: Error, claimed: Bool?) -> Bool {

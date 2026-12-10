@@ -6,6 +6,7 @@ struct SettingsView: View {
     @State private var showingAddKey = false
     #if os(macOS)
     @EnvironmentObject private var node: MacNodeController
+    @EnvironmentObject private var updater: AppUpdater
     @State private var savingDeviceToken = false
     #endif
 
@@ -84,6 +85,64 @@ struct SettingsView: View {
             }
             #endif
             NotificationSettingsSection()
+            #if os(macOS)
+            Section("Updates") {
+                LabeledContent("Version", value: "v\(updater.currentVersion)")
+                switch updater.state {
+                case .idle:
+                    Button("Check for Updates") {
+                        Task { await updater.checkForUpdates(silent: false) }
+                    }
+                case .checking:
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Checking GitHub Releases…").foregroundStyle(Theme.text2)
+                    }
+                case .upToDate:
+                    HStack {
+                        Label("Up to date", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(Theme.ok)
+                        Spacer()
+                        Button("Check again") {
+                            Task { await updater.checkForUpdates(silent: false) }
+                        }
+                    }
+                case .available(let release):
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Grouper \(release.tagName) is available.")
+                            .font(.callout.weight(.medium))
+                        HStack(spacing: 10) {
+                            Button("Update & Relaunch") {
+                                Task { await updater.install(release) }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            Button("Check again") {
+                                Task { await updater.checkForUpdates(silent: false) }
+                            }
+                        }
+                    }
+                case .downloading(let message):
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text(message).foregroundStyle(Theme.text2)
+                    }
+                case .installing:
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Installing update and relaunching…").foregroundStyle(Theme.text2)
+                    }
+                case .failed(let message):
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(message).font(.caption).foregroundStyle(Theme.danger)
+                        Button("Try again") {
+                            Task { await updater.checkForUpdates(silent: false) }
+                        }
+                    }
+                }
+                Text("Updates download directly from GitHub Releases and swap Grouper.app in place without requiring manual reinstalls.")
+                    .font(.caption).foregroundStyle(Theme.text2)
+            }
+            #endif
             Section {
                 Button("Sign out on this device", role: .destructive) { model.signOut() }
                 #if os(macOS)

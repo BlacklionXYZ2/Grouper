@@ -1115,7 +1115,7 @@ async fn put_relay(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(body): 
 }
 
 /// Ask the relay for a fresh nonce.
-async fn fetch_nonce(url: &str) -> Result<Value, (StatusCode, String)> {
+pub async fn fetch_nonce(url: &str) -> Result<Value, (StatusCode, String)> {
     let resp = relay_http()
         .post(format!("{url}/relay/v1/nonce"))
         .send()
@@ -1151,7 +1151,7 @@ struct LinkBody {
 
 /// Link this hub to the relay account of its owner: the hub checks the token's signature and that it
 /// is the owner's, the relay checks its own nonce and claims the hub. Stores the secret and turns relaying on.
-pub(crate) async fn link_hub(hub: &Hub, id_token: &str, relay_nonce: &str) -> Result<(), (StatusCode, String)> {
+pub async fn link_hub(hub: &Hub, id_token: &str, relay_nonce: &str) -> Result<(), (StatusCode, String)> {
     let Some(url) = hub.db.relay_url() else {
         return Err((StatusCode::BAD_REQUEST, "set the relay address first (PUT /v1/relay)".into()));
     };

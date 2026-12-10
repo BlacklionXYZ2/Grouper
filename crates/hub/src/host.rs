@@ -201,6 +201,13 @@ impl HubHandle {
         self.hub().is_some_and(|h| h.is_stepped_down())
     }
 
+    /// Raise this hub's epoch to at least `min_epoch` (and current unix time) so a force-moved hub
+    /// always outranks any older offline hub that later reconnects.
+    pub fn bump_hub_epoch_min(&self, min_epoch: u64) -> Result<u64> {
+        let hub = self.hub().context("hub is already stopped")?;
+        hub.db.bump_hub_epoch_min(min_epoch)
+    }
+
     /// Stop all listeners, background loops and live connections, releasing the data-directory lock.
     /// Calling `stop` more than once is a safe no-op.
     pub async fn stop(&self) {

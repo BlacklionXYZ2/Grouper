@@ -1,0 +1,17 @@
+{
+  "identifier": "remote-hub",
+  "description": "Allow the hub web UI loaded from localhost or the official Grouper relay to trigger force-move and in-app updates.",
+  "local": false,
+  "remote": {
+    "urls": [
+      "https://grouper.clockmillbarn.uk/*",
+      "http://127.0.0.1:47600/*"
+    ]
+  },
+  "windows": ["main"],
+  "permissions": [
+    "allow-force-move-hub-here",
+    "allow-check-for-update",
+    "allow-install-update"
+  ]
+}

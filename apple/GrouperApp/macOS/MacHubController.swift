@@ -36,7 +36,12 @@ final class MacHubController: ObservableObject {
         let dir = try Self.dataDirectory()
         statusText = "Starting"
         let started = try await Task.detached(priority: .userInitiated) {
-            try EmbeddedHub.start(dataDir: dir, port: Self.defaultPort, installId: installId)
+            do {
+                return try EmbeddedHub.start(dataDir: dir, port: Self.defaultPort, installId: installId)
+            } catch {
+                // Fall back to an ephemeral loopback port if 47600 is temporarily busy or held by another process.
+                return try EmbeddedHub.start(dataDir: dir, port: 0, installId: installId)
+            }
         }.value
         let url = started.url()
         hub = started
@@ -45,6 +50,15 @@ final class MacHubController: ObservableObject {
         hostLocally = true
         statusText = "Running"
         return url
+    }
+
+    func bumpEpoch(minEpoch: UInt64) async throws -> UInt64 {
+        guard let hub else {
+            throw NSError(domain: "GrouperMacHub", code: 1, userInfo: [NSLocalizedDescriptionKey: "Local hub is not running."])
+        }
+        return try await Task.detached(priority: .userInitiated) {
+            try hub.bumpHubEpoch(minEpoch: minEpoch)
+        }.value
     }
 
     func claim(idToken: String, deviceName: String?, installId: String?) async throws -> ClaimedLocalHub {
@@ -67,6 +81,20 @@ final class MacHubController: ObservableObject {
             Task.detached(priority: .utility) {
                 current.stop()
             }
+        }
+    }
+
+    /// Stops any running embedded hub and waits for SQLite to flush (without changing `hostLocally`).
+    func stopForQuit() async {
+        let current = hub
+        hub = nil
+        running = false
+        localURL = nil
+        statusText = "Off"
+        if let current {
+            await Task.detached(priority: .userInitiated) {
+                current.stop()
+            }.value
         }
     }
 

@@ -3,7 +3,7 @@
 [package]
 name = "grouper-desktop"
 description = "Grouper Windows desktop shell (Tauri 2): embedded local hub and device node"
-version = "0.1.0"
+version = "0.1.7"
 edition = "2024"
 license = "UNLICENSED"
 default-run = "grouper-desktop"

@@ -562,6 +562,19 @@ impl EmbeddedHub {
             .is_some_and(|h| h.is_stepped_down())
     }
 
+    /// Raise this hub's epoch to at least `min_epoch` (and current unix time) during a force move.
+    pub fn bump_hub_epoch(&self, min_epoch: u64) -> Result<u64, ClientError> {
+        let handle = self
+            .handle
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .ok_or_else(|| ClientError::Invalid { message: "local hub is stopped".into() })?;
+        handle
+            .bump_hub_epoch_min(min_epoch)
+            .map_err(|e| ClientError::Invalid { message: format!("bumping hub epoch: {e}") })
+    }
+
     /// Claim this embedded local hub with a Google ID token and issue an admin device token.
     pub fn claim_local_client(
         &self,

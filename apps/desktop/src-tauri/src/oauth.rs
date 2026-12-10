@@ -2,7 +2,7 @@
 //! (`http://127.0.0.1:<port>/oauth/google/return`), which a Desktop-type client may use without
 //! a registered redirect. It must not use port 47600: that is the embedded hub.
 //!
-//! The Desktop OAuth client ("Grouper Desktop")
+//! The Desktop OAuth client ("Grouper Desktop", Google Cloud project `grouper-oauth`)
 //! exists; its id is `DEFAULT_DESKTOP_CLIENT_ID` below and is also listed in
 //! `DEFAULT_CLIENT_IDS` in `crates/hub/src/google_auth.rs` so the hub accepts its tokens.
 //! `GROUPER_GOOGLE_DESKTOP_CLIENT_ID` overrides the id when set.
@@ -27,7 +27,7 @@ use crate::settings::DesktopSettings;
 
 pub const DESKTOP_CLIENT_ID_ENV: &str = "GROUPER_GOOGLE_DESKTOP_CLIENT_ID";
 pub const DESKTOP_CLIENT_SECRET_ENV: &str = "GROUPER_GOOGLE_DESKTOP_CLIENT_SECRET";
-/// Grouper's Desktop OAuth client ("Grouper Desktop").
+/// Grouper's Desktop OAuth client ("Grouper Desktop", project `grouper-oauth`).
 /// The same id is listed in `DEFAULT_CLIENT_IDS` in `crates/hub/src/google_auth.rs`.
 pub const DEFAULT_DESKTOP_CLIENT_ID: &str = "998648431961-cnsmfnl624ctrmrk8b5dp06g09h64qns.apps.googleusercontent.com";
 
