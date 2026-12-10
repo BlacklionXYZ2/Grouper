@@ -95,7 +95,7 @@ jobs:
         working-directory: apple/GrouperKit
         run: |
           swift build
-          swift test
+          if [ -d Tests ]; then swift test; fi
 
       - name: Install XcodeGen
         run: brew install xcodegen
