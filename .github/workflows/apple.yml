@@ -55,10 +55,10 @@ concurrency:
 
 jobs:
   apple:
-    # GitHub's preview image with macOS 27 and Xcode 27 (macos-26 only has Xcode 26).
-    # If it's unavailable, fall back to runs-on: macos-26 (Xcode 26.6).
-    name: xcode-27
-    runs-on: xcode-27
+    # GitHub's preview image with macOS 27 and Xcode 27 (macos-26 has Xcode 26.6).
+    # Using macos-26 because xcode-27 preview runners frequently time out acquiring capacity.
+    name: macos-26
+    runs-on: macos-26
     permissions:
       contents: write # publish the release
       actions: write
