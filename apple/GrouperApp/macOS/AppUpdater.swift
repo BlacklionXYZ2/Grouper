@@ -10,8 +10,8 @@ import SwiftUI
 /// and `codesign`, swaps the running `.app` bundle in place, and relaunches automatically.
 @MainActor
 final class AppUpdater: ObservableObject {
-    static let repository = "BlacklionXYZ2/Grouper"
-    static let assetName = "Grouper-macOS-arm64.zip"
+    nonisolated static let repository = "BlacklionXYZ2/Grouper"
+    nonisolated static let assetName = "Grouper-macOS-arm64.zip"
     private static let checkInterval: Duration = .seconds(6 * 60 * 60)
 
     struct ReleaseInfo: Equatable, Sendable {
